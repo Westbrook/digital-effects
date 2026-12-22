@@ -2,7 +2,9 @@ pub mod compressor;
 pub mod delay;
 pub mod drive_synth;
 pub mod granular;
+pub mod looper;
 pub mod modulation;
+pub mod parametric_eq;
 pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
@@ -24,6 +26,8 @@ pub enum EffectId {
     Delay = 8,
     TapeDelay = 9,
     SpatialH9 = 10,
+    Looper = 11,
+    ParametricEq = 12,
 }
 
 impl EffectId {
@@ -40,6 +44,8 @@ impl EffectId {
             8 => Some(Self::Delay),
             9 => Some(Self::TapeDelay),
             10 => Some(Self::SpatialH9),
+            11 => Some(Self::Looper),
+            12 => Some(Self::ParametricEq),
             _ => None,
         }
     }

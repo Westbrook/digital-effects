@@ -23,17 +23,25 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
-      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 11) {
-        this.wasm.dsp_set_chain_order_11(
+      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 13) {
+        this.wasm.dsp_set_chain_order_13(
           msg.order[0], msg.order[1], msg.order[2],
           msg.order[3], msg.order[4], msg.order[5],
           msg.order[6], msg.order[7], msg.order[8],
-          msg.order[9], msg.order[10]
+          msg.order[9], msg.order[10], msg.order[11], msg.order[12]
         );
       } else if (msg.type === 'effect-bypass' && this.ready) {
         this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
       } else if (msg.type === 'clear-effect' && this.ready) {
         this.wasm.dsp_clear_effect(msg.effectId);
+      } else if (msg.type === 'looper-action' && this.ready) {
+        const t = msg.track ?? 0;
+        if (msg.action === 'trigger') this.wasm.dsp_looper_trigger_track(t);
+        else if (msg.action === 'stop') this.wasm.dsp_looper_stop_track(t);
+        else if (msg.action === 'clear') this.wasm.dsp_looper_clear_track(t);
+        else if (msg.action === 'undo') this.wasm.dsp_looper_undo_track(t);
+        else if (msg.action === 'stop-all') this.wasm.dsp_looper_stop_all();
+        else if (msg.action === 'clear-all') this.wasm.dsp_looper_clear_all();
       } else if (msg.type === 'kill-wet' && this.ready) {
         this.wasm.dsp_panic_kill_wet();
       } else if (msg.type === 'probe-latency' && this.ready) {
@@ -128,6 +136,27 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       case 'h9ToneHz': this.wasm.dsp_h9_set_tone_hz(value); break;
       case 'h9Blend': this.wasm.dsp_h9_set_blend(value); break;
       case 'h9Trails': this.wasm.dsp_h9_set_trails(value ? 1 : 0); break;
+      case 'looperSync': this.wasm.dsp_looper_set_sync(value ? 1 : 0); break;
+      case 'looperDubFeedback': this.wasm.dsp_looper_set_dub_feedback(value); break;
+      case 'looperMix': this.wasm.dsp_looper_set_mix(value); break;
+      case 'looperTrack0Level': this.wasm.dsp_looper_set_track_level(0, value); break;
+      case 'looperTrack1Level': this.wasm.dsp_looper_set_track_level(1, value); break;
+      case 'looperTrack0Rev': this.wasm.dsp_looper_set_track_reverse(0, value ? 1 : 0); break;
+      case 'looperTrack1Rev': this.wasm.dsp_looper_set_track_reverse(1, value ? 1 : 0); break;
+      case 'looperTrack0Half': this.wasm.dsp_looper_set_track_half_speed(0, value ? 1 : 0); break;
+      case 'looperTrack1Half': this.wasm.dsp_looper_set_track_half_speed(1, value ? 1 : 0); break;
+      case 'peqBand0Freq': this.wasm.dsp_peq_set_band_freq(0, value); break;
+      case 'peqBand0Gain': this.wasm.dsp_peq_set_band_gain(0, value); break;
+      case 'peqBand0Q': this.wasm.dsp_peq_set_band_q(0, value); break;
+      case 'peqBand1Freq': this.wasm.dsp_peq_set_band_freq(1, value); break;
+      case 'peqBand1Gain': this.wasm.dsp_peq_set_band_gain(1, value); break;
+      case 'peqBand1Q': this.wasm.dsp_peq_set_band_q(1, value); break;
+      case 'peqBand2Freq': this.wasm.dsp_peq_set_band_freq(2, value); break;
+      case 'peqBand2Gain': this.wasm.dsp_peq_set_band_gain(2, value); break;
+      case 'peqBand2Q': this.wasm.dsp_peq_set_band_q(2, value); break;
+      case 'peqBand3Freq': this.wasm.dsp_peq_set_band_freq(3, value); break;
+      case 'peqBand3Gain': this.wasm.dsp_peq_set_band_gain(3, value); break;
+      case 'peqBand3Q': this.wasm.dsp_peq_set_band_q(3, value); break;
     }
   }
 
@@ -203,6 +232,18 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
         outputRms: this.wasm.dsp_get_output_rms(),
         clipped: this.wasm.dsp_get_clipped() !== 0,
         gateOpen: this.wasm.dsp_get_gate_open() !== 0,
+        looperTracks: [
+          {
+            state: this.wasm.dsp_looper_get_track_state(0),
+            progress: this.wasm.dsp_looper_get_track_progress(0),
+            lenSec: this.wasm.dsp_looper_get_track_len_sec(0),
+          },
+          {
+            state: this.wasm.dsp_looper_get_track_state(1),
+            progress: this.wasm.dsp_looper_get_track_progress(1),
+            lenSec: this.wasm.dsp_looper_get_track_len_sec(1),
+          },
+        ],
       });
     }
 

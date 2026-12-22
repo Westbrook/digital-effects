@@ -1,4 +1,4 @@
-export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export const GRANULAR_MODES = [
   'Delay + Density',
@@ -43,7 +43,9 @@ export interface MacroTarget {
     | 'h9Decay'
     | 'h9PitchAmount'
     | 'h9ModDepth'
-    | 'h9Blend';
+    | 'h9Blend'
+    | 'looperMix'
+    | 'looperDubFeedback';
   label: string;
   min: number;
   max: number;
@@ -73,11 +75,15 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'h9PitchAmount', label: 'H9 Shimmer / Pitch', min: 0, max: 1 },
   { param: 'h9ModDepth', label: 'H9 Orbital Mod', min: 0, max: 1 },
   { param: 'h9Blend', label: 'H9 Blend', min: 0, max: 1 },
+  { param: 'looperMix', label: 'Looper Mix', min: 0, max: 1.5 },
+  { param: 'looperDubFeedback', label: 'Looper Dub Retention', min: 0.3, max: 1 },
   { param: 'reverbDecay', label: 'Reverb Decay', min: 0.1, max: 0.96 },
   { param: 'reverbBlend', label: 'Reverb Blend', min: 0, max: 0.9 },
 ];
 
-export type ChainOrder11 = [
+export type ChainOrder13 = [
+  EffectIdNum,
+  EffectIdNum,
   EffectIdNum,
   EffectIdNum,
   EffectIdNum,
@@ -91,15 +97,25 @@ export type ChainOrder11 = [
   EffectIdNum,
 ];
 
-export const DEFAULT_CHAIN_ORDER: ChainOrder11 = [4, 5, 0, 6, 1, 7, 8, 9, 3, 2, 10];
+export const DEFAULT_CHAIN_ORDER: ChainOrder13 = [4, 5, 12, 0, 6, 1, 7, 8, 9, 3, 2, 10, 11];
+
+export interface ParametricBandConfig {
+  freqHz: number;
+  gainDb: number;
+  q: number;
+}
 
 export interface RigPreset {
   id: string;
   name: string;
   tag: string;
-  chainOrder: ChainOrder11;
+  chainOrder: ChainOrder13;
   compressor: { bypassed: boolean; sustain: number; attackMs: number; levelDb: number; blend: number };
   toneEq: { bypassed: boolean; lowDb: number; midDb: number; highDb: number; voicing: number };
+  parametricEq: {
+    bypassed: boolean;
+    bands: [ParametricBandConfig, ParametricBandConfig, ParametricBandConfig, ParametricBandConfig];
+  };
   pitch: { bypassed: boolean; semitones: number; blend: number; toneHz: number };
   driveSynth: { bypassed: boolean; mode: number; drive: number; toneHz: number; blend: number };
   ring: { bypassed: boolean; freqHz: number; waveform: 0 | 1; envMod: number; blend: number };
@@ -146,6 +162,18 @@ export interface RigPreset {
     blend: number;
     trails: boolean;
   };
+  looper: {
+    bypassed: boolean;
+    sync: boolean;
+    dubFeedback: number;
+    mix: number;
+    track0Level: number;
+    track1Level: number;
+    track0Rev: boolean;
+    track1Rev: boolean;
+    track0Half: boolean;
+    track1Half: boolean;
+  };
   macroX: MacroTarget['param'];
   macroY: MacroTarget['param'];
 }
@@ -153,6 +181,15 @@ export interface RigPreset {
 const baseBlocks = () => ({
   compressor: { bypassed: false, sustain: 0.4, attackMs: 14, levelDb: 2, blend: 0.7 },
   toneEq: { bypassed: true, lowDb: 0, midDb: 0, highDb: 0, voicing: 1 },
+  parametricEq: {
+    bypassed: true,
+    bands: [
+      { freqHz: 110, gainDb: 0, q: 0.75 },
+      { freqHz: 420, gainDb: 0, q: 1.4 },
+      { freqHz: 1800, gainDb: 0, q: 1.4 },
+      { freqHz: 4800, gainDb: 0, q: 0.75 },
+    ] as [ParametricBandConfig, ParametricBandConfig, ParametricBandConfig, ParametricBandConfig],
+  },
   pitch: { bypassed: true, semitones: -12, blend: 0.45, toneHz: 4500 },
   driveSynth: { bypassed: true, mode: 0, drive: 0.45, toneHz: 3200, blend: 0.55 },
   ring: { bypassed: true, freqHz: 110, waveform: 0 as 0 | 1, envMod: 0.25, blend: 0.45 },
@@ -190,6 +227,18 @@ const baseBlocks = () => ({
     toneHz: 6800,
     blend: 0.45,
     trails: true,
+  },
+  looper: {
+    bypassed: true,
+    sync: true,
+    dubFeedback: 0.95,
+    mix: 1.0,
+    track0Level: 0.95,
+    track1Level: 0.95,
+    track0Rev: false,
+    track1Rev: false,
+    track0Half: false,
+    track1Half: false,
   },
 });
 
@@ -326,6 +375,37 @@ export const DEFAULT_PRESETS: RigPreset[] = [
   },
   {
     ...baseBlocks(),
+    id: 'rc500-brass-loop',
+    name: 'RC-500 Brass Loop',
+    tag: 'Looper+EQ',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    parametricEq: {
+      bypassed: false,
+      bands: [
+        { freqHz: 110, gainDb: 1.5, q: 0.75 },
+        { freqHz: 380, gainDb: -2.0, q: 1.6 },
+        { freqHz: 1850, gainDb: 2.5, q: 1.4 },
+        { freqHz: 5200, gainDb: 1.0, q: 0.8 },
+      ],
+    },
+    looper: {
+      bypassed: false,
+      sync: true,
+      dubFeedback: 0.95,
+      mix: 1.0,
+      track0Level: 0.95,
+      track1Level: 0.95,
+      track0Rev: false,
+      track1Rev: false,
+      track0Half: false,
+      track1Half: false,
+    },
+    reverb: { bypassed: false, decay: 0.52, damping: 0.45, preDelayMs: 18, modDepth: 0.2, blend: 0.24, trails: true },
+    macroX: 'looperMix',
+    macroY: 'looperDubFeedback',
+  },
+  {
+    ...baseBlocks(),
     id: 'dry-ref',
     name: 'Dry Reference',
     tag: 'Bypassed',
@@ -337,7 +417,7 @@ export const DEFAULT_PRESETS: RigPreset[] = [
   },
 ];
 
-const STORAGE_KEY = 'trombone-dsp-presets-v5';
+const STORAGE_KEY = 'trombone-dsp-presets-v6';
 
 export function loadPresets(): RigPreset[] {
   try {

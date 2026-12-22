@@ -6,7 +6,7 @@ import {
   InputSourceMode,
 } from './audio/engine-client';
 import {
-  ChainOrder11,
+  ChainOrder13,
   DRIVE_MODES,
   EQ_VOICINGS,
   EffectIdNum,
@@ -15,6 +15,7 @@ import {
   MACRO_TARGETS,
   MOD_MODES,
   MacroTarget,
+  ParametricBandConfig,
   RigPreset,
   TAPE_HEAD_MODES,
   loadPresets,
@@ -34,6 +35,8 @@ const EFFECT_NAMES: Record<EffectIdNum, string> = {
   8: 'Delay',
   9: 'Tape Delay',
   10: 'Spatial H9',
+  11: 'Looper',
+  12: 'Parametric EQ',
 };
 
 const engine = new DspEngineClient();
@@ -123,7 +126,7 @@ app.innerHTML = `
         <div class="card">
           <div class="card-header">
             <h2>Effects Rack</h2>
-            <button id="btn-show-all-rack" class="small">Show All 11</button>
+            <button id="btn-show-all-rack" class="small">Show All 13</button>
           </div>
           <div id="active-rack" class="active-rack"></div>
         </div>
@@ -273,6 +276,8 @@ function isEffectBypassed(id: EffectIdNum): boolean {
     case 8: return activeRig.delay.bypassed;
     case 9: return activeRig.tapeDelay.bypassed;
     case 10: return activeRig.spatialH9.bypassed;
+    case 11: return activeRig.looper.bypassed;
+    case 12: return activeRig.parametricEq.bypassed;
   }
 }
 
@@ -289,6 +294,8 @@ function setEffectBypassFlag(id: EffectIdNum, val: boolean): void {
     case 8: activeRig.delay.bypassed = val; break;
     case 9: activeRig.tapeDelay.bypassed = val; break;
     case 10: activeRig.spatialH9.bypassed = val; break;
+    case 11: activeRig.looper.bypassed = val; break;
+    case 12: activeRig.parametricEq.bypassed = val; break;
   }
 }
 
@@ -335,6 +342,8 @@ function getMacroValue(param: MacroTarget['param']): number {
     case 'h9PitchAmount': return activeRig.spatialH9.pitchAmount;
     case 'h9ModDepth': return activeRig.spatialH9.modDepth;
     case 'h9Blend': return activeRig.spatialH9.blend;
+    case 'looperMix': return activeRig.looper.mix;
+    case 'looperDubFeedback': return activeRig.looper.dubFeedback;
   }
 }
 
@@ -365,6 +374,8 @@ function setMacroValue(param: MacroTarget['param'], value: number): void {
     case 'h9PitchAmount': activeRig.spatialH9.pitchAmount = value; break;
     case 'h9ModDepth': activeRig.spatialH9.modDepth = value; break;
     case 'h9Blend': activeRig.spatialH9.blend = value; break;
+    case 'looperMix': activeRig.looper.mix = value; break;
+    case 'looperDubFeedback': activeRig.looper.dubFeedback = value; break;
   }
   engine.setParam(param, value);
 }
@@ -406,7 +417,7 @@ function renderActiveRack(): void {
   const dock = document.getElementById('bypass-dock')!;
   const rack = document.getElementById('active-rack')!;
   const showAllBtn = document.getElementById('btn-show-all-rack') as HTMLButtonElement;
-  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 11';
+  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 13';
   showAllBtn.classList.toggle('active', showAllInRack);
 
   const bypassedIds = activeRig.chainOrder.filter((id) => isEffectBypassed(id));
@@ -431,7 +442,7 @@ function renderActiveRack(): void {
 
   dock.innerHTML =
     dockPills.length === 0
-      ? `<span class="subtitle">${showAllInRack ? 'All 11 effects shown in rack below.' : 'All 11 effects expanded in rack below.'}</span>`
+      ? `<span class="subtitle">${showAllInRack ? 'All 13 effects shown in rack below.' : 'All 13 effects expanded in rack below.'}</span>`
       : dockPills.join('');
 
   dock.querySelectorAll<HTMLButtonElement>('[data-expand]').forEach((btn) => {
@@ -451,7 +462,7 @@ function renderActiveRack(): void {
 
   if (!showAllInRack && activeIds.length === 0) {
     rack.innerHTML =
-      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 11" to view the full pedalboard.</div>';
+      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 13" to view the full pedalboard.</div>';
     return;
   }
 
@@ -576,7 +587,7 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveLeft);
       if (idx > 0) {
-        const order = [...activeRig.chainOrder] as ChainOrder11;
+        const order = [...activeRig.chainOrder] as ChainOrder13;
         [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -591,7 +602,7 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveRight);
       if (idx < maxIdx) {
-        const order = [...activeRig.chainOrder] as ChainOrder11;
+        const order = [...activeRig.chainOrder] as ChainOrder13;
         [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -617,6 +628,103 @@ function bindRange(
     document.getElementById(valId)!.textContent = fmt(v);
     engine.setParam(param, v);
     onAfterChange?.();
+  });
+}
+
+let peqSelectedBand = 0;
+
+function drawParametricEqCurve(
+  canvas: HTMLCanvasElement | null,
+  bands: [ParametricBandConfig, ParametricBandConfig, ParametricBandConfig, ParametricBandConfig]
+): void {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle dB gridlines (-12, 0, +12 dB)
+  ctx.strokeStyle = '#1f2937';
+  ctx.lineWidth = 1;
+  for (const db of [-12, -6, 0, 6, 12]) {
+    const y = h / 2 - (db / 16) * (h / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  // Approximate combined RBJ magnitude curve across 25 Hz .. 16 kHz (log scale)
+  const sr = 48000;
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let px = 0; px < w; px++) {
+    const norm = px / (w - 1);
+    const freq = 25 * Math.pow(16000 / 25, norm);
+    const w0 = (2 * Math.PI * freq) / sr;
+    const cosW = Math.cos(w0);
+    const sinW = Math.sin(w0);
+    let totalDb = 0;
+
+    for (let b = 0; b < 4; b++) {
+      const band = bands[b];
+      const A = Math.pow(10, band.gainDb / 40);
+      const wb = (2 * Math.PI * Math.min(band.freqHz, sr * 0.45)) / sr;
+      const cosB = Math.cos(wb);
+      const sinB = Math.sin(wb);
+      const alpha = sinB / (2 * Math.max(0.35, band.q));
+      let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+      if (b === 0) {
+        const s = 2 * Math.sqrt(A) * alpha;
+        b0 = A * (A + 1 - (A - 1) * cosB + s);
+        b1 = 2 * A * (A - 1 - (A + 1) * cosB);
+        b2 = A * (A + 1 - (A - 1) * cosB - s);
+        a0 = A + 1 + (A - 1) * cosB + s;
+        a1 = -2 * (A - 1 + (A + 1) * cosB);
+        a2 = A + 1 + (A - 1) * cosB - s;
+      } else if (b === 3) {
+        const s = 2 * Math.sqrt(A) * alpha;
+        b0 = A * (A + 1 + (A - 1) * cosB + s);
+        b1 = -2 * A * (A - 1 + (A + 1) * cosB);
+        b2 = A * (A + 1 + (A - 1) * cosB - s);
+        a0 = A + 1 - (A - 1) * cosB + s;
+        a1 = 2 * (A - 1 - (A + 1) * cosB);
+        a2 = A + 1 - (A - 1) * cosB - s;
+      } else {
+        b0 = 1 + alpha * A;
+        b1 = -2 * cosB;
+        b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A;
+        a1 = -2 * cosB;
+        a2 = 1 - alpha / A;
+      }
+      // Evaluate |H(e^jw)|^2
+      const cos2W = cosW * cosW - sinW * sinW;
+      const sin2W = 2 * sinW * cosW;
+      const nr = b0 + b1 * cosW + b2 * cos2W;
+      const ni = -b1 * sinW - b2 * sin2W;
+      const dr = a0 + a1 * cosW + a2 * cos2W;
+      const di = -a1 * sinW - a2 * sin2W;
+      const magSq = (nr * nr + ni * ni) / Math.max(1e-12, dr * dr + di * di);
+      totalDb += 10 * Math.log10(Math.max(1e-6, magSq));
+    }
+    const y = Math.max(3, Math.min(h - 3, h / 2 - (totalDb / 16) * (h / 2)));
+    if (px === 0) ctx.moveTo(px, y);
+    else ctx.lineTo(px, y);
+  }
+  ctx.stroke();
+
+  // Draw band center markers
+  bands.forEach((band, idx) => {
+    const nx = Math.log(Math.max(25, Math.min(16000, band.freqHz)) / 25) / Math.log(16000 / 25);
+    const cx = nx * (w - 1);
+    const cy = Math.max(5, Math.min(h - 5, h / 2 - (band.gainDb / 16) * (h / 2)));
+    ctx.fillStyle = idx === peqSelectedBand ? '#fbbf24' : '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(cx, cy, idx === peqSelectedBand ? 4.5 : 3, 0, Math.PI * 2);
+    ctx.fill();
   });
 }
 
@@ -729,7 +837,7 @@ function renderEffectControlsHtml(id: EffectIdNum, p: string): string {
       <div class="control-group"><div class="control-header"><span>Tape Age</span><span id="${p}tage-v" class="control-val">${Math.round(activeRig.tapeDelay.tapeAge * 100)}%</span></div><input id="${p}tage" type="range" min="0" max="1" step="0.01" value="${activeRig.tapeDelay.tapeAge}" /></div>
       <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="${p}tblend-v" class="control-val">${Math.round(activeRig.tapeDelay.blend * 100)}%</span></div><input id="${p}tblend" type="range" min="0" max="1" step="0.01" value="${activeRig.tapeDelay.blend}" /></div>
     `;
-  } else {
+  } else if (id === 10) {
     const chips = H9_MODES.map((l, i) => `<button class="small ${activeRig.spatialH9.mode === i ? 'active' : ''}" data-${p}h9mode="${i}">${l}</button>`).join('');
     return `
       <div class="chip-row">${chips}</div>
@@ -743,6 +851,51 @@ function renderEffectControlsHtml(id: EffectIdNum, p: string): string {
       <div class="control-group"><div class="control-header"><span>Orbital Mod</span><span id="${p}h9mod-v" class="control-val">${Math.round(activeRig.spatialH9.modDepth * 100)}%</span></div><input id="${p}h9mod" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.modDepth}" /></div>
       <div class="control-group"><div class="control-header"><span>Tone (LPF)</span><span id="${p}h9tone-v" class="control-val">${Math.round(activeRig.spatialH9.toneHz)} Hz</span></div><input id="${p}h9tone" type="range" min="1000" max="12000" step="100" value="${activeRig.spatialH9.toneHz}" /></div>
       <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="${p}h9bl-v" class="control-val">${Math.round(activeRig.spatialH9.blend * 100)}%</span></div><input id="${p}h9bl" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.blend}" /></div>
+    `;
+  } else if (id === 11) {
+    return `
+      <div class="chip-row">
+        <button class="small ${activeRig.looper.sync ? 'active' : ''}" id="${p}lp-sync">Sync: ${activeRig.looper.sync ? 'ON' : 'FREE'}</button>
+        <button class="small" id="${p}lp-stopall">Stop All</button>
+        <button class="small" id="${p}lp-clearall">Clear All</button>
+      </div>
+      ${[0, 1].map((t) => {
+        const lvl = t === 0 ? activeRig.looper.track0Level : activeRig.looper.track1Level;
+        const rev = t === 0 ? activeRig.looper.track0Rev : activeRig.looper.track1Rev;
+        const half = t === 0 ? activeRig.looper.track0Half : activeRig.looper.track1Half;
+        return `
+          <div class="looper-track">
+            <div class="looper-track-head">
+              <span>Track ${t + 1}</span>
+              <span class="looper-state-badge" data-lp-badge="${t}">EMPTY</span>
+            </div>
+            <div class="looper-progress-track"><div class="looper-progress-fill" data-lp-prog="${t}"></div></div>
+            <div class="chip-row">
+              <button class="small primary" id="${p}lp-trig-${t}">Rec / Play / Dub</button>
+              <button class="small" id="${p}lp-stop-${t}">Stop</button>
+              <button class="small" id="${p}lp-undo-${t}">Undo</button>
+              <button class="small" id="${p}lp-clr-${t}">Clear</button>
+              <button class="small ${rev ? 'active' : ''}" id="${p}lp-rev-${t}">Rev</button>
+              <button class="small ${half ? 'active' : ''}" id="${p}lp-half-${t}">0.5x</button>
+            </div>
+            <div class="control-group"><div class="control-header"><span>Track ${t + 1} Level</span><span id="${p}lp-lvl-${t}-v" class="control-val">${Math.round(lvl * 100)}%</span></div><input id="${p}lp-lvl-${t}" type="range" min="0" max="1.5" step="0.01" value="${lvl}" /></div>
+          </div>
+        `;
+      }).join('')}
+      <div class="control-group"><div class="control-header"><span>Overdub Retention</span><span id="${p}lp-dub-v" class="control-val">${Math.round(activeRig.looper.dubFeedback * 100)}%</span></div><input id="${p}lp-dub" type="range" min="0.3" max="1" step="0.01" value="${activeRig.looper.dubFeedback}" /></div>
+      <div class="control-group"><div class="control-header"><span>Master Loop Mix</span><span id="${p}lp-mix-v" class="control-val">${Math.round(activeRig.looper.mix * 100)}%</span></div><input id="${p}lp-mix" type="range" min="0" max="1.5" step="0.01" value="${activeRig.looper.mix}" /></div>
+    `;
+  } else {
+    const bIdx = peqSelectedBand;
+    const band = activeRig.parametricEq.bands[bIdx];
+    const bandLabels = ['Low Shelf', 'Low-Mid', 'High-Mid', 'High Shelf'];
+    const bandChips = bandLabels.map((lbl, i) => `<button class="small ${bIdx === i ? 'active' : ''}" data-${p}peqb="${i}">${lbl}</button>`).join('');
+    return `
+      <canvas class="peq-canvas" id="${p}peq-canvas" width="440" height="112"></canvas>
+      <div class="chip-row">${bandChips}</div>
+      <div class="control-group"><div class="control-header"><span>${bandLabels[bIdx]} Freq</span><span id="${p}peqf-v" class="control-val">${Math.round(band.freqHz)} Hz</span></div><input id="${p}peqf" type="range" min="30" max="14000" step="10" value="${band.freqHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>${bandLabels[bIdx]} Gain</span><span id="${p}peqg-v" class="control-val">${band.gainDb.toFixed(1)} dB</span></div><input id="${p}peqg" type="range" min="-15" max="15" step="0.5" value="${band.gainDb}" /></div>
+      <div class="control-group"><div class="control-header"><span>${bandLabels[bIdx]} Q</span><span id="${p}peqq-v" class="control-val">${band.q.toFixed(2)}</span></div><input id="${p}peqq" type="range" min="0.35" max="8" step="0.05" value="${band.q}" /></div>
     `;
   }
 }
@@ -844,7 +997,7 @@ function bindEffectControls(id: EffectIdNum, p: string, onAfterChange: () => voi
     bindRange(`${p}twow`, `${p}twow-v`, 'tapeWowFlutter', (v) => (activeRig.tapeDelay.wowFlutter = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}tage`, `${p}tage-v`, 'tapeAge', (v) => (activeRig.tapeDelay.tapeAge = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}tblend`, `${p}tblend-v`, 'tapeBlend', (v) => (activeRig.tapeDelay.blend = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
-  } else {
+  } else if (id === 10) {
     document.querySelectorAll<HTMLButtonElement>(`[data-${p}h9mode]`).forEach((b) => {
       b.addEventListener('click', () => { activeRig.spatialH9.mode = Number(b.getAttribute(`data-${p}h9mode`)); engine.setParam('h9Mode', activeRig.spatialH9.mode); renderActiveRack(); renderEditor(); });
     });
@@ -856,6 +1009,71 @@ function bindEffectControls(id: EffectIdNum, p: string, onAfterChange: () => voi
     bindRange(`${p}h9mod`, `${p}h9mod-v`, 'h9ModDepth', (v) => (activeRig.spatialH9.modDepth = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}h9tone`, `${p}h9tone-v`, 'h9ToneHz', (v) => (activeRig.spatialH9.toneHz = v), (v) => `${Math.round(v)} Hz`, onAfterChange);
     bindRange(`${p}h9bl`, `${p}h9bl-v`, 'h9Blend', (v) => (activeRig.spatialH9.blend = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+  } else if (id === 11) {
+    document.getElementById(`${p}lp-sync`)!.addEventListener('click', () => {
+      activeRig.looper.sync = !activeRig.looper.sync;
+      engine.setParam('looperSync', activeRig.looper.sync);
+      renderActiveRack();
+      renderEditor();
+    });
+    document.getElementById(`${p}lp-stopall`)!.addEventListener('click', () => engine.looperAction('stop-all'));
+    document.getElementById(`${p}lp-clearall`)!.addEventListener('click', () => engine.looperAction('clear-all'));
+    [0, 1].forEach((t) => {
+      document.getElementById(`${p}lp-trig-${t}`)!.addEventListener('click', () => engine.looperAction('trigger', t));
+      document.getElementById(`${p}lp-stop-${t}`)!.addEventListener('click', () => engine.looperAction('stop', t));
+      document.getElementById(`${p}lp-undo-${t}`)!.addEventListener('click', () => engine.looperAction('undo', t));
+      document.getElementById(`${p}lp-clr-${t}`)!.addEventListener('click', () => engine.looperAction('clear', t));
+      document.getElementById(`${p}lp-rev-${t}`)!.addEventListener('click', () => {
+        if (t === 0) {
+          activeRig.looper.track0Rev = !activeRig.looper.track0Rev;
+          engine.setParam('looperTrack0Rev', activeRig.looper.track0Rev);
+        } else {
+          activeRig.looper.track1Rev = !activeRig.looper.track1Rev;
+          engine.setParam('looperTrack1Rev', activeRig.looper.track1Rev);
+        }
+        renderActiveRack();
+        renderEditor();
+      });
+      document.getElementById(`${p}lp-half-${t}`)!.addEventListener('click', () => {
+        if (t === 0) {
+          activeRig.looper.track0Half = !activeRig.looper.track0Half;
+          engine.setParam('looperTrack0Half', activeRig.looper.track0Half);
+        } else {
+          activeRig.looper.track1Half = !activeRig.looper.track1Half;
+          engine.setParam('looperTrack1Half', activeRig.looper.track1Half);
+        }
+        renderActiveRack();
+        renderEditor();
+      });
+      bindRange(
+        `${p}lp-lvl-${t}`,
+        `${p}lp-lvl-${t}-v`,
+        t === 0 ? 'looperTrack0Level' : 'looperTrack1Level',
+        (v) => {
+          if (t === 0) activeRig.looper.track0Level = v;
+          else activeRig.looper.track1Level = v;
+        },
+        (v) => `${Math.round(v * 100)}%`,
+        onAfterChange
+      );
+    });
+    bindRange(`${p}lp-dub`, `${p}lp-dub-v`, 'looperDubFeedback', (v) => (activeRig.looper.dubFeedback = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+    bindRange(`${p}lp-mix`, `${p}lp-mix-v`, 'looperMix', (v) => (activeRig.looper.mix = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+  } else {
+    const canvas = document.getElementById(`${p}peq-canvas`) as HTMLCanvasElement | null;
+    const redraw = () => drawParametricEqCurve(canvas, activeRig.parametricEq.bands);
+    redraw();
+    document.querySelectorAll<HTMLButtonElement>(`[data-${p}peqb]`).forEach((b) => {
+      b.addEventListener('click', () => {
+        peqSelectedBand = Number(b.getAttribute(`data-${p}peqb`));
+        renderActiveRack();
+        renderEditor();
+      });
+    });
+    const bIdx = peqSelectedBand;
+    bindRange(`${p}peqf`, `${p}peqf-v`, `peqBand${bIdx}Freq`, (v) => { activeRig.parametricEq.bands[bIdx].freqHz = v; redraw(); }, (v) => `${Math.round(v)} Hz`, onAfterChange);
+    bindRange(`${p}peqg`, `${p}peqg-v`, `peqBand${bIdx}Gain`, (v) => { activeRig.parametricEq.bands[bIdx].gainDb = v; redraw(); }, (v) => `${v.toFixed(1)} dB`, onAfterChange);
+    bindRange(`${p}peqq`, `${p}peqq-v`, `peqBand${bIdx}Q`, (v) => { activeRig.parametricEq.bands[bIdx].q = v; redraw(); }, (v) => v.toFixed(2), onAfterChange);
   }
 }
 
@@ -1025,6 +1243,23 @@ engine.onMeters = (m: MeterSnapshot) => {
   document.getElementById('out-db')!.textContent = linToDbText(m.outputPeak);
   document.getElementById('led-gate')!.classList.toggle('on', m.gateOpen);
   document.getElementById('led-clip')!.classList.toggle('on', m.clipped);
+
+  if (m.looperTracks) {
+    const stateLabels = ['EMPTY', 'REC', 'PLAY', 'DUB', 'STOP'];
+    const stateClasses = ['', 'rec', 'play', 'dub', ''];
+    m.looperTracks.forEach((tr, idx) => {
+      const label = stateLabels[tr.state] ?? 'EMPTY';
+      const cls = stateClasses[tr.state] ?? '';
+      const timeStr = tr.lenSec > 0.05 ? ` (${tr.lenSec.toFixed(1)}s)` : '';
+      document.querySelectorAll<HTMLElement>(`[data-lp-badge="${idx}"]`).forEach((el) => {
+        el.textContent = `${label}${timeStr}`;
+        el.className = `looper-state-badge ${cls}`.trim();
+      });
+      document.querySelectorAll<HTMLElement>(`[data-lp-prog="${idx}"]`).forEach((el) => {
+        el.style.transform = `scaleX(${Math.max(0, Math.min(1, tr.progress))})`;
+      });
+    });
+  }
 };
 
 engine.onDiagnostics = (d: AudioDiagnostics) => {

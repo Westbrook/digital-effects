@@ -1,4 +1,10 @@
-import { ChainOrder11, EffectIdNum, RigPreset } from './presets';
+import { ChainOrder13, EffectIdNum, RigPreset } from './presets';
+
+export interface LooperTrackTelemetry {
+  state: number;
+  progress: number;
+  lenSec: number;
+}
 
 export interface MeterSnapshot {
   inputPeak: number;
@@ -7,6 +13,7 @@ export interface MeterSnapshot {
   outputRms: number;
   clipped: boolean;
   gateOpen: boolean;
+  looperTracks?: [LooperTrackTelemetry, LooperTrackTelemetry];
 }
 
 export interface AudioDiagnostics {
@@ -308,7 +315,7 @@ export class DspEngineClient {
     this.worklet?.port.postMessage({ type: 'param', name, value });
   }
 
-  setChainOrder(order: ChainOrder11): void {
+  setChainOrder(order: ChainOrder13): void {
     this.worklet?.port.postMessage({ type: 'chain-order', order });
   }
 
@@ -318,6 +325,10 @@ export class DspEngineClient {
 
   clearEffect(effectId: EffectIdNum): void {
     this.worklet?.port.postMessage({ type: 'clear-effect', effectId });
+  }
+
+  looperAction(action: 'trigger' | 'stop' | 'clear' | 'undo' | 'stop-all' | 'clear-all', track = 0): void {
+    this.worklet?.port.postMessage({ type: 'looper-action', action, track });
   }
 
   panicKillWet(): void {
@@ -338,6 +349,13 @@ export class DspEngineClient {
     this.setParam('eqMidDb', preset.toneEq.midDb);
     this.setParam('eqHighDb', preset.toneEq.highDb);
     this.setParam('eqVoicing', preset.toneEq.voicing);
+
+    this.setEffectBypass(12, preset.parametricEq.bypassed);
+    preset.parametricEq.bands.forEach((b, idx) => {
+      this.setParam(`peqBand${idx}Freq`, b.freqHz);
+      this.setParam(`peqBand${idx}Gain`, b.gainDb);
+      this.setParam(`peqBand${idx}Q`, b.q);
+    });
 
     this.setEffectBypass(0, preset.pitch.bypassed);
     this.setParam('pitchSemitones', preset.pitch.semitones);
@@ -406,6 +424,17 @@ export class DspEngineClient {
     this.setParam('h9ToneHz', preset.spatialH9.toneHz);
     this.setParam('h9Blend', preset.spatialH9.blend);
     this.setParam('h9Trails', preset.spatialH9.trails);
+
+    this.setEffectBypass(11, preset.looper.bypassed);
+    this.setParam('looperSync', preset.looper.sync);
+    this.setParam('looperDubFeedback', preset.looper.dubFeedback);
+    this.setParam('looperMix', preset.looper.mix);
+    this.setParam('looperTrack0Level', preset.looper.track0Level);
+    this.setParam('looperTrack1Level', preset.looper.track1Level);
+    this.setParam('looperTrack0Rev', preset.looper.track0Rev);
+    this.setParam('looperTrack1Rev', preset.looper.track1Rev);
+    this.setParam('looperTrack0Half', preset.looper.track0Half);
+    this.setParam('looperTrack1Half', preset.looper.track1Half);
   }
 
   triggerLoopbackProbe(): void {
