@@ -6,34 +6,45 @@ import {
   InputSourceMode,
 } from './audio/engine-client';
 import {
+  ChainOrder9,
+  DRIVE_MODES,
+  EQ_VOICINGS,
   EffectIdNum,
   GRANULAR_MODES,
   MACRO_TARGETS,
+  MOD_MODES,
   MacroTarget,
   RigPreset,
   loadPresets,
   savePresets,
 } from './audio/presets';
+import { PhoneRemoteBridge, RemoteCommand } from './audio/remote-bridge';
 
 const EFFECT_NAMES: Record<EffectIdNum, string> = {
   0: 'Pitch / Octave',
   1: 'Ring Mod',
   2: 'Reverb',
   3: 'Granular Freeze',
+  4: 'Compressor',
+  5: 'Tone EQ',
+  6: 'Drive / Synth',
+  7: 'Modulation',
+  8: 'Delay',
 };
 
 const engine = new DspEngineClient();
+const remote = new PhoneRemoteBridge();
 const presets: RigPreset[] = loadPresets();
 let activePresetIdx = 0;
 let activeRig: RigPreset = structuredClone(presets[0]);
-let selectedEffect: EffectIdNum = 0;
+let selectedEffect: EffectIdNum = 3;
 let activeTab: 'perform' | 'chain' | 'io' = 'perform';
 
 let engineRunning = false;
 let isBypassAll = false;
 let isPanicMute = false;
+let lastTapTime = 0;
 
-// Conditioning state (persisted across preset switches)
 const conditioning = {
   inputTrimDb: 0,
   hpfHz: 50,
@@ -47,7 +58,7 @@ app.innerHTML = `
     <header class="topbar">
       <div class="brand">
         <h1>Trombone DSP</h1>
-        <p class="subtitle">Rust WASM Core &bull; Pitch / Ring Mod / Reverb</p>
+        <p class="subtitle">Rust WASM Core &bull; 9-Slot ME-50 + Particle 1 Rig</p>
       </div>
       <div class="topbar-actions">
         <span id="status-pill" class="status-pill">Engine Stopped</span>
@@ -84,7 +95,7 @@ app.innerHTML = `
     <nav class="nav-tabs">
       <button id="tab-perform" class="tab-btn active">Perform</button>
       <button id="tab-chain" class="tab-btn">Chain &amp; Edit</button>
-      <button id="tab-io" class="tab-btn">I/O &amp; Latency</button>
+      <button id="tab-io" class="tab-btn">I/O &amp; Remote</button>
     </nav>
 
     <!-- PERFORM MODE -->
@@ -137,20 +148,20 @@ app.innerHTML = `
     <!-- CHAIN & EDIT MODE -->
     <section id="view-chain" class="hidden">
       <div class="card">
-        <h2>Signal Chain Order (Tap to Edit, Arrows to Reorder)</h2>
+        <h2>9-Slot Signal Chain (Tap to Edit, Arrows to Reorder)</h2>
         <div id="chain-strip" class="chain-strip"></div>
       </div>
 
       <div class="card" style="margin-top: 14px;">
         <div class="card-header">
-          <h2 id="editor-title">Edit: Pitch / Octave</h2>
+          <h2 id="editor-title">Edit Effect</h2>
           <button id="btn-editor-bypass" class="small">Active</button>
         </div>
         <div id="editor-body"></div>
       </div>
     </section>
 
-    <!-- I/O & LATENCY MODE -->
+    <!-- I/O, LATENCY & PHONE REMOTE -->
     <section id="view-io" class="hidden">
       <div class="card">
         <h2>Input Source</h2>
@@ -161,6 +172,16 @@ app.innerHTML = `
             <span id="file-label-text">Load Dry .WAV / .MP3</span>
             <input id="file-input" type="file" accept="audio/*" />
           </label>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <h2>LAN Phone Remote Pairing</h2>
+        <p class="subtitle" style="margin: 0;">Run <code>npm run remote</code> inside <code>web/</code> on your Mac, then open the LAN URL below on your phone (same Wi-Fi).</p>
+        <div class="action-row">
+          <button id="btn-remote-connect" class="small">Connect Remote Bridge</button>
+          <div class="diag-item"><span class="diag-key">Bridge Status</span><span id="remote-status" class="diag-val">Disconnected</span></div>
+          <div class="diag-item"><span class="diag-key">Phone URL</span><span id="remote-url" class="diag-val">—</span></div>
         </div>
       </div>
 
@@ -223,70 +244,98 @@ function linToPct(lin: number): number {
   return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
 }
 
+function isEffectBypassed(id: EffectIdNum): boolean {
+  switch (id) {
+    case 0: return activeRig.pitch.bypassed;
+    case 1: return activeRig.ring.bypassed;
+    case 2: return activeRig.reverb.bypassed;
+    case 3: return activeRig.granular.bypassed;
+    case 4: return activeRig.compressor.bypassed;
+    case 5: return activeRig.toneEq.bypassed;
+    case 6: return activeRig.driveSynth.bypassed;
+    case 7: return activeRig.modulation.bypassed;
+    case 8: return activeRig.delay.bypassed;
+  }
+}
+
+function setEffectBypassFlag(id: EffectIdNum, val: boolean): void {
+  switch (id) {
+    case 0: activeRig.pitch.bypassed = val; break;
+    case 1: activeRig.ring.bypassed = val; break;
+    case 2: activeRig.reverb.bypassed = val; break;
+    case 3: activeRig.granular.bypassed = val; break;
+    case 4: activeRig.compressor.bypassed = val; break;
+    case 5: activeRig.toneEq.bypassed = val; break;
+    case 6: activeRig.driveSynth.bypassed = val; break;
+    case 7: activeRig.modulation.bypassed = val; break;
+    case 8: activeRig.delay.bypassed = val; break;
+  }
+}
+
+function pushRemoteState(): void {
+  remote.sendState({
+    type: 'state',
+    activePresetIdx,
+    freeze: activeRig.granular.freeze,
+    bypassAll: isBypassAll,
+    panicMute: isPanicMute,
+    presets: presets.map((p) => ({ name: p.name })),
+    stomps: activeRig.chainOrder.map((id) => ({
+      id,
+      name: EFFECT_NAMES[id],
+      bypassed: isEffectBypassed(id),
+    })),
+  });
+}
+
 function getMacroValue(param: MacroTarget['param']): number {
   switch (param) {
-    case 'pitchSemitones':
-      return activeRig.pitch.semitones;
-    case 'pitchBlend':
-      return activeRig.pitch.blend;
-    case 'ringFreqHz':
-      return activeRig.ring.freqHz;
-    case 'ringBlend':
-      return activeRig.ring.blend;
-    case 'reverbDecay':
-      return activeRig.reverb.decay;
-    case 'reverbBlend':
-      return activeRig.reverb.blend;
-    case 'granularDelayPitch':
-      return activeRig.granular.delayPitch;
-    case 'granularParam':
-      return activeRig.granular.param;
-    case 'granularChop':
-      return activeRig.granular.chop;
-    case 'granularFeedback':
-      return activeRig.granular.feedback;
-    case 'granularBlend':
-      return activeRig.granular.blend;
+    case 'pitchSemitones': return activeRig.pitch.semitones;
+    case 'pitchBlend': return activeRig.pitch.blend;
+    case 'ringFreqHz': return activeRig.ring.freqHz;
+    case 'ringBlend': return activeRig.ring.blend;
+    case 'reverbDecay': return activeRig.reverb.decay;
+    case 'reverbBlend': return activeRig.reverb.blend;
+    case 'granularDelayPitch': return activeRig.granular.delayPitch;
+    case 'granularParam': return activeRig.granular.param;
+    case 'granularChop': return activeRig.granular.chop;
+    case 'granularFeedback': return activeRig.granular.feedback;
+    case 'granularBlend': return activeRig.granular.blend;
+    case 'driveAmount': return activeRig.driveSynth.drive;
+    case 'modRateHz': return activeRig.modulation.rateHz;
+    case 'delayTimeMs': return activeRig.delay.timeMs;
+    case 'delayFeedback': return activeRig.delay.feedback;
   }
 }
 
 function setMacroValue(param: MacroTarget['param'], value: number): void {
   switch (param) {
-    case 'pitchSemitones':
-      activeRig.pitch.semitones = value;
-      break;
-    case 'pitchBlend':
-      activeRig.pitch.blend = value;
-      break;
-    case 'ringFreqHz':
-      activeRig.ring.freqHz = value;
-      break;
-    case 'ringBlend':
-      activeRig.ring.blend = value;
-      break;
-    case 'reverbDecay':
-      activeRig.reverb.decay = value;
-      break;
-    case 'reverbBlend':
-      activeRig.reverb.blend = value;
-      break;
-    case 'granularDelayPitch':
-      activeRig.granular.delayPitch = value;
-      break;
-    case 'granularParam':
-      activeRig.granular.param = value;
-      break;
-    case 'granularChop':
-      activeRig.granular.chop = value;
-      break;
-    case 'granularFeedback':
-      activeRig.granular.feedback = value;
-      break;
-    case 'granularBlend':
-      activeRig.granular.blend = value;
-      break;
+    case 'pitchSemitones': activeRig.pitch.semitones = value; break;
+    case 'pitchBlend': activeRig.pitch.blend = value; break;
+    case 'ringFreqHz': activeRig.ring.freqHz = value; break;
+    case 'ringBlend': activeRig.ring.blend = value; break;
+    case 'reverbDecay': activeRig.reverb.decay = value; break;
+    case 'reverbBlend': activeRig.reverb.blend = value; break;
+    case 'granularDelayPitch': activeRig.granular.delayPitch = value; break;
+    case 'granularParam': activeRig.granular.param = value; break;
+    case 'granularChop': activeRig.granular.chop = value; break;
+    case 'granularFeedback': activeRig.granular.feedback = value; break;
+    case 'granularBlend': activeRig.granular.blend = value; break;
+    case 'driveAmount': activeRig.driveSynth.drive = value; break;
+    case 'modRateHz': activeRig.modulation.rateHz = value; break;
+    case 'delayTimeMs': activeRig.delay.timeMs = value; break;
+    case 'delayFeedback': activeRig.delay.feedback = value; break;
   }
   engine.setParam(param, value);
+}
+
+function selectPresetByIdx(idx: number): void {
+  if (idx < 0 || idx >= presets.length) return;
+  activePresetIdx = idx;
+  activeRig = structuredClone(presets[idx]);
+  engine.applyPreset(activeRig);
+  renderAll();
+  pushRemoteState();
 }
 
 function renderPresets(): void {
@@ -303,13 +352,7 @@ function renderPresets(): void {
     .join('');
 
   grid.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.preset);
-      activePresetIdx = idx;
-      activeRig = structuredClone(presets[idx]);
-      engine.applyPreset(activeRig);
-      renderAll();
-    });
+    btn.addEventListener('click', () => selectPresetByIdx(Number(btn.dataset.preset)));
   });
 }
 
@@ -319,69 +362,49 @@ function renderFreezePad(): void {
   btn.classList.toggle('freeze-on', activeRig.granular.freeze);
 }
 
+function effectSummary(id: EffectIdNum): string {
+  switch (id) {
+    case 4: return `${Math.round(activeRig.compressor.sustain * 100)}% sustain`;
+    case 5: return `${EQ_VOICINGS[activeRig.toneEq.voicing]}`;
+    case 0: return `${activeRig.pitch.semitones >= 0 ? '+' : ''}${activeRig.pitch.semitones.toFixed(1)} st`;
+    case 6: return `${DRIVE_MODES[activeRig.driveSynth.mode]}`;
+    case 1: return `${Math.round(activeRig.ring.freqHz)} Hz`;
+    case 7: return `${MOD_MODES[activeRig.modulation.mode]}`;
+    case 8: return `${Math.round(activeRig.delay.timeMs)} ms`;
+    case 3: return `${GRANULAR_MODES[activeRig.granular.mode]}`;
+    case 2: return `${Math.round(activeRig.reverb.decay * 100)}% decay`;
+  }
+}
+
 function renderStomps(): void {
   const grid = document.getElementById('stomp-grid')!;
-  const items: { id: EffectIdNum; bypassed: boolean; sub: string }[] = [
-    {
-      id: 0,
-      bypassed: activeRig.pitch.bypassed,
-      sub: `${activeRig.pitch.semitones >= 0 ? '+' : ''}${activeRig.pitch.semitones.toFixed(1)} st · ${Math.round(activeRig.pitch.blend * 100)}%`,
-    },
-    {
-      id: 1,
-      bypassed: activeRig.ring.bypassed,
-      sub: `${Math.round(activeRig.ring.freqHz)} Hz ${activeRig.ring.waveform === 0 ? 'Sine' : 'Tri'} · ${Math.round(activeRig.ring.blend * 100)}%`,
-    },
-    {
-      id: 3,
-      bypassed: activeRig.granular.bypassed,
-      sub: `${GRANULAR_MODES[activeRig.granular.mode]} · ${Math.round(activeRig.granular.blend * 100)}%`,
-    },
-    {
-      id: 2,
-      bypassed: activeRig.reverb.bypassed,
-      sub: `${Math.round(activeRig.reverb.decay * 100)}% decay · ${Math.round(activeRig.reverb.blend * 100)}%`,
-    },
-  ];
-
-  grid.innerHTML = items
-    .map(
-      (it) => `
-      <button class="stomp-btn ${!it.bypassed ? 'stomp-on' : ''}" data-stomp="${it.id}">
-        <span>${EFFECT_NAMES[it.id]}</span>
-        <span class="stomp-sub">${!it.bypassed ? 'ACTIVE' : 'BYPASSED'} &bull; ${it.sub}</span>
+  grid.innerHTML = activeRig.chainOrder
+    .map((id) => {
+      const bypassed = isEffectBypassed(id);
+      return `
+      <button class="stomp-btn ${!bypassed ? 'stomp-on' : ''}" data-stomp="${id}">
+        <span>${EFFECT_NAMES[id]}</span>
+        <span class="stomp-sub">${!bypassed ? 'ACTIVE' : 'BYPASSED'} &bull; ${effectSummary(id)}</span>
       </button>
-    `
-    )
+    `;
+    })
     .join('');
 
   grid.querySelectorAll<HTMLButtonElement>('[data-stomp]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.stomp) as EffectIdNum;
-      toggleEffectBypass(id);
+      toggleEffectBypass(Number(btn.dataset.stomp) as EffectIdNum);
     });
   });
 }
 
 function toggleEffectBypass(id: EffectIdNum): void {
-  let bypassed = false;
-  if (id === 0) {
-    activeRig.pitch.bypassed = !activeRig.pitch.bypassed;
-    bypassed = activeRig.pitch.bypassed;
-  } else if (id === 1) {
-    activeRig.ring.bypassed = !activeRig.ring.bypassed;
-    bypassed = activeRig.ring.bypassed;
-  } else if (id === 3) {
-    activeRig.granular.bypassed = !activeRig.granular.bypassed;
-    bypassed = activeRig.granular.bypassed;
-  } else {
-    activeRig.reverb.bypassed = !activeRig.reverb.bypassed;
-    bypassed = activeRig.reverb.bypassed;
-  }
-  engine.setEffectBypass(id, bypassed);
+  const next = !isEffectBypassed(id);
+  setEffectBypassFlag(id, next);
+  engine.setEffectBypass(id, next);
   renderStomps();
   renderChain();
   renderEditor();
+  pushRemoteState();
 }
 
 function updateXyPuckAndReadout(): void {
@@ -412,16 +435,10 @@ function renderXyControls(): void {
 
 function renderChain(): void {
   const strip = document.getElementById('chain-strip')!;
+  const maxIdx = activeRig.chainOrder.length - 1;
   strip.innerHTML = activeRig.chainOrder
     .map((id, idx) => {
-      const bypassed =
-        id === 0
-          ? activeRig.pitch.bypassed
-          : id === 1
-            ? activeRig.ring.bypassed
-            : id === 3
-              ? activeRig.granular.bypassed
-              : activeRig.reverb.bypassed;
+      const bypassed = isEffectBypassed(id);
       return `
         <div class="chain-slot ${selectedEffect === id ? 'selected' : ''}" data-select="${id}">
           <div class="chain-slot-top">
@@ -430,7 +447,7 @@ function renderChain(): void {
           </div>
           <div class="chain-slot-actions">
             <button class="small" data-move-left="${idx}" ${idx === 0 ? 'disabled' : ''}>◀</button>
-            <button class="small" data-move-right="${idx}" ${idx === 3 ? 'disabled' : ''}>▶</button>
+            <button class="small" data-move-right="${idx}" ${idx === maxIdx ? 'disabled' : ''}>▶</button>
           </div>
         </div>
       `;
@@ -456,11 +473,13 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveLeft);
       if (idx > 0) {
-        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum];
+        const order = [...activeRig.chainOrder] as ChainOrder9;
         [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
         renderChain();
+        renderStomps();
+        pushRemoteState();
       }
     });
   });
@@ -468,14 +487,32 @@ function renderChain(): void {
   strip.querySelectorAll<HTMLButtonElement>('[data-move-right]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveRight);
-      if (idx < 3) {
-        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum];
+      if (idx < maxIdx) {
+        const order = [...activeRig.chainOrder] as ChainOrder9;
         [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
         renderChain();
+        renderStomps();
+        pushRemoteState();
       }
     });
+  });
+}
+
+function bindRange(
+  id: string,
+  valId: string,
+  param: string,
+  setter: (v: number) => void,
+  fmt: (v: number) => string
+): void {
+  (document.getElementById(id) as HTMLInputElement).addEventListener('input', (e) => {
+    const v = parseFloat((e.target as HTMLInputElement).value);
+    setter(v);
+    document.getElementById(valId)!.textContent = fmt(v);
+    engine.setParam(param, v);
+    renderStomps();
   });
 }
 
@@ -485,16 +522,9 @@ function renderEditor(): void {
   const body = document.getElementById('editor-body')!;
 
   title.textContent = `Edit: ${EFFECT_NAMES[selectedEffect]}`;
-  const isBypassed =
-    selectedEffect === 0
-      ? activeRig.pitch.bypassed
-      : selectedEffect === 1
-        ? activeRig.ring.bypassed
-        : selectedEffect === 3
-          ? activeRig.granular.bypassed
-          : activeRig.reverb.bypassed;
-  bypassBtn.textContent = isBypassed ? 'Bypassed' : 'Active';
-  bypassBtn.classList.toggle('stomp-on', !isBypassed);
+  const bypassed = isEffectBypassed(selectedEffect);
+  bypassBtn.textContent = bypassed ? 'Bypassed' : 'Active';
+  bypassBtn.classList.toggle('stomp-on', !bypassed);
 
   if (selectedEffect === 0) {
     body.innerHTML = `
@@ -505,18 +535,9 @@ function renderEditor(): void {
         <button class="small ${activeRig.pitch.semitones === 7 ? 'active' : ''}" data-semi="7">+5th</button>
         <button class="small ${activeRig.pitch.semitones === 12 ? 'active' : ''}" data-semi="12">+1 Oct</button>
       </div>
-      <div class="control-group">
-        <div class="control-header"><span>Pitch Shift</span><span id="ed-semi-v" class="control-val">${activeRig.pitch.semitones.toFixed(1)} st</span></div>
-        <input id="ed-semi" type="range" min="-24" max="12" step="0.5" value="${activeRig.pitch.semitones}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Wet / Dry Blend</span><span id="ed-pblend-v" class="control-val">${Math.round(activeRig.pitch.blend * 100)}%</span></div>
-        <input id="ed-pblend" type="range" min="0" max="1" step="0.01" value="${activeRig.pitch.blend}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Voice Tone (LPF)</span><span id="ed-ptone-v" class="control-val">${Math.round(activeRig.pitch.toneHz)} Hz</span></div>
-        <input id="ed-ptone" type="range" min="800" max="12000" step="100" value="${activeRig.pitch.toneHz}" />
-      </div>
+      <div class="control-group"><div class="control-header"><span>Pitch Shift</span><span id="ed-semi-v" class="control-val">${activeRig.pitch.semitones.toFixed(1)} st</span></div><input id="ed-semi" type="range" min="-24" max="12" step="0.5" value="${activeRig.pitch.semitones}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-pblend-v" class="control-val">${Math.round(activeRig.pitch.blend * 100)}%</span></div><input id="ed-pblend" type="range" min="0" max="1" step="0.01" value="${activeRig.pitch.blend}" /></div>
+      <div class="control-group"><div class="control-header"><span>Voice Tone (LPF)</span><span id="ed-ptone-v" class="control-val">${Math.round(activeRig.pitch.toneHz)} Hz</span></div><input id="ed-ptone" type="range" min="800" max="12000" step="100" value="${activeRig.pitch.toneHz}" /></div>
     `;
     body.querySelectorAll<HTMLButtonElement>('[data-semi]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -525,233 +546,148 @@ function renderEditor(): void {
         engine.setParam('pitchSemitones', s);
         renderEditor();
         renderStomps();
-        renderXyControls();
+        updateXyPuckAndReadout();
       });
     });
-    (document.getElementById('ed-semi') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.pitch.semitones = v;
-      document.getElementById('ed-semi-v')!.textContent = `${v.toFixed(1)} st`;
-      engine.setParam('pitchSemitones', v);
-      renderStomps();
-    });
-    (document.getElementById('ed-pblend') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.pitch.blend = v;
-      document.getElementById('ed-pblend-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('pitchBlend', v);
-      renderStomps();
-    });
-    (document.getElementById('ed-ptone') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.pitch.toneHz = v;
-      document.getElementById('ed-ptone-v')!.textContent = `${Math.round(v)} Hz`;
-      engine.setParam('pitchToneHz', v);
-    });
+    bindRange('ed-semi', 'ed-semi-v', 'pitchSemitones', (v) => (activeRig.pitch.semitones = v), (v) => `${v.toFixed(1)} st`);
+    bindRange('ed-pblend', 'ed-pblend-v', 'pitchBlend', (v) => (activeRig.pitch.blend = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-ptone', 'ed-ptone-v', 'pitchToneHz', (v) => (activeRig.pitch.toneHz = v), (v) => `${Math.round(v)} Hz`);
   } else if (selectedEffect === 1) {
     body.innerHTML = `
       <div class="chip-row" style="margin-bottom: 12px;">
         <button class="small ${activeRig.ring.waveform === 0 ? 'active' : ''}" id="ed-ring-sine">Sine Carrier</button>
         <button class="small ${activeRig.ring.waveform === 1 ? 'active' : ''}" id="ed-ring-tri">Triangle Carrier</button>
       </div>
-      <div class="control-group">
-        <div class="control-header"><span>Carrier Frequency</span><span id="ed-rfreq-v" class="control-val">${Math.round(activeRig.ring.freqHz)} Hz</span></div>
-        <input id="ed-rfreq" type="range" min="2" max="1000" step="1" value="${activeRig.ring.freqHz}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Envelope Sweep Amount</span><span id="ed-renv-v" class="control-val">${Math.round(activeRig.ring.envMod * 100)}%</span></div>
-        <input id="ed-renv" type="range" min="0" max="1" step="0.01" value="${activeRig.ring.envMod}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Wet / Dry Blend</span><span id="ed-rblend-v" class="control-val">${Math.round(activeRig.ring.blend * 100)}%</span></div>
-        <input id="ed-rblend" type="range" min="0" max="1" step="0.01" value="${activeRig.ring.blend}" />
-      </div>
+      <div class="control-group"><div class="control-header"><span>Carrier Frequency</span><span id="ed-rfreq-v" class="control-val">${Math.round(activeRig.ring.freqHz)} Hz</span></div><input id="ed-rfreq" type="range" min="2" max="1000" step="1" value="${activeRig.ring.freqHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>Envelope Sweep</span><span id="ed-renv-v" class="control-val">${Math.round(activeRig.ring.envMod * 100)}%</span></div><input id="ed-renv" type="range" min="0" max="1" step="0.01" value="${activeRig.ring.envMod}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-rblend-v" class="control-val">${Math.round(activeRig.ring.blend * 100)}%</span></div><input id="ed-rblend" type="range" min="0" max="1" step="0.01" value="${activeRig.ring.blend}" /></div>
     `;
-    document.getElementById('ed-ring-sine')!.addEventListener('click', () => {
-      activeRig.ring.waveform = 0;
-      engine.setParam('ringWaveform', 0);
-      renderEditor();
-      renderStomps();
-    });
-    document.getElementById('ed-ring-tri')!.addEventListener('click', () => {
-      activeRig.ring.waveform = 1;
-      engine.setParam('ringWaveform', 1);
-      renderEditor();
-      renderStomps();
-    });
-    (document.getElementById('ed-rfreq') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.ring.freqHz = v;
-      document.getElementById('ed-rfreq-v')!.textContent = `${Math.round(v)} Hz`;
-      engine.setParam('ringFreqHz', v);
-      renderStomps();
-    });
-    (document.getElementById('ed-renv') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.ring.envMod = v;
-      document.getElementById('ed-renv-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('ringEnvMod', v);
-    });
-    (document.getElementById('ed-rblend') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.ring.blend = v;
-      document.getElementById('ed-rblend-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('ringBlend', v);
-      renderStomps();
-    });
+    document.getElementById('ed-ring-sine')!.addEventListener('click', () => { activeRig.ring.waveform = 0; engine.setParam('ringWaveform', 0); renderEditor(); });
+    document.getElementById('ed-ring-tri')!.addEventListener('click', () => { activeRig.ring.waveform = 1; engine.setParam('ringWaveform', 1); renderEditor(); });
+    bindRange('ed-rfreq', 'ed-rfreq-v', 'ringFreqHz', (v) => (activeRig.ring.freqHz = v), (v) => `${Math.round(v)} Hz`);
+    bindRange('ed-renv', 'ed-renv-v', 'ringEnvMod', (v) => (activeRig.ring.envMod = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-rblend', 'ed-rblend-v', 'ringBlend', (v) => (activeRig.ring.blend = v), (v) => `${Math.round(v * 100)}%`);
   } else if (selectedEffect === 2) {
     body.innerHTML = `
-      <div class="chip-row" style="margin-bottom: 12px;">
-        <button class="small ${activeRig.reverb.trails ? 'active' : ''}" id="ed-rev-trails">Trails: ${activeRig.reverb.trails ? 'ON' : 'OFF'}</button>
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Decay</span><span id="ed-decay-v" class="control-val">${Math.round(activeRig.reverb.decay * 100)}%</span></div>
-        <input id="ed-decay" type="range" min="0.05" max="0.98" step="0.01" value="${activeRig.reverb.decay}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>HF Damping</span><span id="ed-damp-v" class="control-val">${Math.round(activeRig.reverb.damping * 100)}%</span></div>
-        <input id="ed-damp" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.damping}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Pre-Delay</span><span id="ed-pre-v" class="control-val">${Math.round(activeRig.reverb.preDelayMs)} ms</span></div>
-        <input id="ed-pre" type="range" min="0" max="120" step="1" value="${activeRig.reverb.preDelayMs}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Hall Modulation</span><span id="ed-mod-v" class="control-val">${Math.round(activeRig.reverb.modDepth * 100)}%</span></div>
-        <input id="ed-mod" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.modDepth}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Wet / Dry Blend</span><span id="ed-revblend-v" class="control-val">${Math.round(activeRig.reverb.blend * 100)}%</span></div>
-        <input id="ed-revblend" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.blend}" />
-      </div>
+      <div class="chip-row" style="margin-bottom: 12px;"><button class="small ${activeRig.reverb.trails ? 'active' : ''}" id="ed-rev-trails">Trails: ${activeRig.reverb.trails ? 'ON' : 'OFF'}</button></div>
+      <div class="control-group"><div class="control-header"><span>Decay</span><span id="ed-decay-v" class="control-val">${Math.round(activeRig.reverb.decay * 100)}%</span></div><input id="ed-decay" type="range" min="0.05" max="0.98" step="0.01" value="${activeRig.reverb.decay}" /></div>
+      <div class="control-group"><div class="control-header"><span>HF Damping</span><span id="ed-damp-v" class="control-val">${Math.round(activeRig.reverb.damping * 100)}%</span></div><input id="ed-damp" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.damping}" /></div>
+      <div class="control-group"><div class="control-header"><span>Pre-Delay</span><span id="ed-pre-v" class="control-val">${Math.round(activeRig.reverb.preDelayMs)} ms</span></div><input id="ed-pre" type="range" min="0" max="120" step="1" value="${activeRig.reverb.preDelayMs}" /></div>
+      <div class="control-group"><div class="control-header"><span>Hall Modulation</span><span id="ed-mod-v" class="control-val">${Math.round(activeRig.reverb.modDepth * 100)}%</span></div><input id="ed-mod" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.modDepth}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-revblend-v" class="control-val">${Math.round(activeRig.reverb.blend * 100)}%</span></div><input id="ed-revblend" type="range" min="0" max="1" step="0.01" value="${activeRig.reverb.blend}" /></div>
     `;
-    document.getElementById('ed-rev-trails')!.addEventListener('click', () => {
-      activeRig.reverb.trails = !activeRig.reverb.trails;
-      engine.setParam('reverbTrails', activeRig.reverb.trails);
-      renderEditor();
-    });
-    (document.getElementById('ed-decay') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.reverb.decay = v;
-      document.getElementById('ed-decay-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('reverbDecay', v);
-      renderStomps();
-    });
-    (document.getElementById('ed-damp') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.reverb.damping = v;
-      document.getElementById('ed-damp-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('reverbDamping', v);
-    });
-    (document.getElementById('ed-pre') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.reverb.preDelayMs = v;
-      document.getElementById('ed-pre-v')!.textContent = `${Math.round(v)} ms`;
-      engine.setParam('reverbPreDelayMs', v);
-    });
-    (document.getElementById('ed-mod') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.reverb.modDepth = v;
-      document.getElementById('ed-mod-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('reverbModDepth', v);
-    });
-    (document.getElementById('ed-revblend') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.reverb.blend = v;
-      document.getElementById('ed-revblend-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('reverbBlend', v);
-      renderStomps();
-    });
+    document.getElementById('ed-rev-trails')!.addEventListener('click', () => { activeRig.reverb.trails = !activeRig.reverb.trails; engine.setParam('reverbTrails', activeRig.reverb.trails); renderEditor(); });
+    bindRange('ed-decay', 'ed-decay-v', 'reverbDecay', (v) => (activeRig.reverb.decay = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-damp', 'ed-damp-v', 'reverbDamping', (v) => (activeRig.reverb.damping = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-pre', 'ed-pre-v', 'reverbPreDelayMs', (v) => (activeRig.reverb.preDelayMs = v), (v) => `${Math.round(v)} ms`);
+    bindRange('ed-mod', 'ed-mod-v', 'reverbModDepth', (v) => (activeRig.reverb.modDepth = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-revblend', 'ed-revblend-v', 'reverbBlend', (v) => (activeRig.reverb.blend = v), (v) => `${Math.round(v * 100)}%`);
   } else if (selectedEffect === 3) {
-    const modeChips = GRANULAR_MODES.map(
-      (label, idx) =>
-        `<button class="small ${activeRig.granular.mode === idx ? 'active' : ''}" data-gmode="${idx}">${label}</button>`
-    ).join('');
-
+    const modeChips = GRANULAR_MODES.map((l, i) => `<button class="small ${activeRig.granular.mode === i ? 'active' : ''}" data-gmode="${i}">${l}</button>`).join('');
     body.innerHTML = `
-      <div class="chip-row" style="margin-bottom: 12px;">
-        ${modeChips}
-      </div>
+      <div class="chip-row" style="margin-bottom: 12px;">${modeChips}</div>
       <div class="chip-row" style="margin-bottom: 12px;">
         <button class="small ${activeRig.granular.freeze ? 'freeze-on' : ''}" id="ed-g-freeze">${activeRig.granular.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer: OFF'}</button>
         <button class="small ${activeRig.granular.trails ? 'active' : ''}" id="ed-g-trails">Trails: ${activeRig.granular.trails ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="control-group">
-        <div class="control-header"><span>${activeRig.granular.mode >= 5 ? 'Pitch Shift' : 'Delay Time'}</span><span id="ed-gdp-v" class="control-val">${Math.round(activeRig.granular.delayPitch * 100)}%</span></div>
-        <input id="ed-gdp" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.delayPitch}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Mode Param (Density / LFO / Rev / Pitch)</span><span id="ed-gparam-v" class="control-val">${Math.round(activeRig.granular.param * 100)}%</span></div>
-        <input id="ed-gparam" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.param}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Chop (Grain Size &le;50% | Auto-Freeze &gt;50%)</span><span id="ed-gchop-v" class="control-val">${Math.round(activeRig.granular.chop * 100)}%</span></div>
-        <input id="ed-gchop" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.chop}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Feedback</span><span id="ed-gfb-v" class="control-val">${Math.round(activeRig.granular.feedback * 100)}%</span></div>
-        <input id="ed-gfb" type="range" min="0" max="0.95" step="0.01" value="${activeRig.granular.feedback}" />
-      </div>
-      <div class="control-group">
-        <div class="control-header"><span>Wet / Dry Blend</span><span id="ed-gblend-v" class="control-val">${Math.round(activeRig.granular.blend * 100)}%</span></div>
-        <input id="ed-gblend" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.blend}" />
-      </div>
+      <div class="control-group"><div class="control-header"><span>${activeRig.granular.mode >= 5 ? 'Pitch Shift' : 'Delay Time'}</span><span id="ed-gdp-v" class="control-val">${Math.round(activeRig.granular.delayPitch * 100)}%</span></div><input id="ed-gdp" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.delayPitch}" /></div>
+      <div class="control-group"><div class="control-header"><span>Mode Param</span><span id="ed-gparam-v" class="control-val">${Math.round(activeRig.granular.param * 100)}%</span></div><input id="ed-gparam" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.param}" /></div>
+      <div class="control-group"><div class="control-header"><span>Chop (Grain Size &le;50% | Auto-Freeze &gt;50%)</span><span id="ed-gchop-v" class="control-val">${Math.round(activeRig.granular.chop * 100)}%</span></div><input id="ed-gchop" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.chop}" /></div>
+      <div class="control-group"><div class="control-header"><span>Feedback</span><span id="ed-gfb-v" class="control-val">${Math.round(activeRig.granular.feedback * 100)}%</span></div><input id="ed-gfb" type="range" min="0" max="0.95" step="0.01" value="${activeRig.granular.feedback}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-gblend-v" class="control-val">${Math.round(activeRig.granular.blend * 100)}%</span></div><input id="ed-gblend" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.blend}" /></div>
     `;
-
     body.querySelectorAll<HTMLButtonElement>('[data-gmode]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const m = Number(b.dataset.gmode);
-        activeRig.granular.mode = m;
-        engine.setParam('granularMode', m);
+      b.addEventListener('click', () => { activeRig.granular.mode = Number(b.dataset.gmode); engine.setParam('granularMode', activeRig.granular.mode); renderEditor(); renderStomps(); });
+    });
+    document.getElementById('ed-g-freeze')!.addEventListener('click', () => { activeRig.granular.freeze = !activeRig.granular.freeze; engine.setParam('granularFreeze', activeRig.granular.freeze); renderFreezePad(); renderEditor(); pushRemoteState(); });
+    document.getElementById('ed-g-trails')!.addEventListener('click', () => { activeRig.granular.trails = !activeRig.granular.trails; engine.setParam('granularTrails', activeRig.granular.trails); renderEditor(); });
+    bindRange('ed-gdp', 'ed-gdp-v', 'granularDelayPitch', (v) => (activeRig.granular.delayPitch = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-gparam', 'ed-gparam-v', 'granularParam', (v) => (activeRig.granular.param = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-gchop', 'ed-gchop-v', 'granularChop', (v) => (activeRig.granular.chop = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-gfb', 'ed-gfb-v', 'granularFeedback', (v) => (activeRig.granular.feedback = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-gblend', 'ed-gblend-v', 'granularBlend', (v) => (activeRig.granular.blend = v), (v) => `${Math.round(v * 100)}%`);
+  } else if (selectedEffect === 4) {
+    body.innerHTML = `
+      <div class="control-group"><div class="control-header"><span>Sustain</span><span id="ed-csus-v" class="control-val">${Math.round(activeRig.compressor.sustain * 100)}%</span></div><input id="ed-csus" type="range" min="0" max="1" step="0.01" value="${activeRig.compressor.sustain}" /></div>
+      <div class="control-group"><div class="control-header"><span>Attack</span><span id="ed-catk-v" class="control-val">${Math.round(activeRig.compressor.attackMs)} ms</span></div><input id="ed-catk" type="range" min="2" max="50" step="1" value="${activeRig.compressor.attackMs}" /></div>
+      <div class="control-group"><div class="control-header"><span>Makeup Level</span><span id="ed-clvl-v" class="control-val">${activeRig.compressor.levelDb.toFixed(1)} dB</span></div><input id="ed-clvl" type="range" min="-6" max="12" step="0.5" value="${activeRig.compressor.levelDb}" /></div>
+      <div class="control-group"><div class="control-header"><span>Parallel Blend</span><span id="ed-cbl-v" class="control-val">${Math.round(activeRig.compressor.blend * 100)}%</span></div><input id="ed-cbl" type="range" min="0" max="1" step="0.01" value="${activeRig.compressor.blend}" /></div>
+    `;
+    bindRange('ed-csus', 'ed-csus-v', 'compSustain', (v) => (activeRig.compressor.sustain = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-catk', 'ed-catk-v', 'compAttackMs', (v) => (activeRig.compressor.attackMs = v), (v) => `${Math.round(v)} ms`);
+    bindRange('ed-clvl', 'ed-clvl-v', 'compLevelDb', (v) => (activeRig.compressor.levelDb = v), (v) => `${v.toFixed(1)} dB`);
+    bindRange('ed-cbl', 'ed-cbl-v', 'compBlend', (v) => (activeRig.compressor.blend = v), (v) => `${Math.round(v * 100)}%`);
+  } else if (selectedEffect === 5) {
+    const chips = EQ_VOICINGS.map((l, i) => `<button class="small ${activeRig.toneEq.voicing === i ? 'active' : ''}" data-eqv="${i}">${l}</button>`).join('');
+    body.innerHTML = `
+      <div class="chip-row" style="margin-bottom: 12px;">${chips}</div>
+      <div class="control-group"><div class="control-header"><span>Low (130 Hz)</span><span id="ed-eql-v" class="control-val">${activeRig.toneEq.lowDb.toFixed(1)} dB</span></div><input id="ed-eql" type="range" min="-12" max="12" step="0.5" value="${activeRig.toneEq.lowDb}" /></div>
+      <div class="control-group"><div class="control-header"><span>Mid (850 Hz)</span><span id="ed-eqm-v" class="control-val">${activeRig.toneEq.midDb.toFixed(1)} dB</span></div><input id="ed-eqm" type="range" min="-12" max="12" step="0.5" value="${activeRig.toneEq.midDb}" /></div>
+      <div class="control-group"><div class="control-header"><span>High (3.5 kHz)</span><span id="ed-eqh-v" class="control-val">${activeRig.toneEq.highDb.toFixed(1)} dB</span></div><input id="ed-eqh" type="range" min="-12" max="12" step="0.5" value="${activeRig.toneEq.highDb}" /></div>
+    `;
+    body.querySelectorAll<HTMLButtonElement>('[data-eqv]').forEach((b) => {
+      b.addEventListener('click', () => { activeRig.toneEq.voicing = Number(b.dataset.eqv); engine.setParam('eqVoicing', activeRig.toneEq.voicing); renderEditor(); renderStomps(); });
+    });
+    bindRange('ed-eql', 'ed-eql-v', 'eqLowDb', (v) => (activeRig.toneEq.lowDb = v), (v) => `${v.toFixed(1)} dB`);
+    bindRange('ed-eqm', 'ed-eqm-v', 'eqMidDb', (v) => (activeRig.toneEq.midDb = v), (v) => `${v.toFixed(1)} dB`);
+    bindRange('ed-eqh', 'ed-eqh-v', 'eqHighDb', (v) => (activeRig.toneEq.highDb = v), (v) => `${v.toFixed(1)} dB`);
+  } else if (selectedEffect === 6) {
+    const chips = DRIVE_MODES.map((l, i) => `<button class="small ${activeRig.driveSynth.mode === i ? 'active' : ''}" data-dmode="${i}">${l}</button>`).join('');
+    body.innerHTML = `
+      <div class="chip-row" style="margin-bottom: 12px;">${chips}</div>
+      <div class="control-group"><div class="control-header"><span>Drive</span><span id="ed-dr-v" class="control-val">${Math.round(activeRig.driveSynth.drive * 100)}%</span></div><input id="ed-dr" type="range" min="0" max="1" step="0.01" value="${activeRig.driveSynth.drive}" /></div>
+      <div class="control-group"><div class="control-header"><span>Tone (LPF)</span><span id="ed-drt-v" class="control-val">${Math.round(activeRig.driveSynth.toneHz)} Hz</span></div><input id="ed-drt" type="range" min="600" max="8000" step="50" value="${activeRig.driveSynth.toneHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>Clean / Wet Blend</span><span id="ed-drb-v" class="control-val">${Math.round(activeRig.driveSynth.blend * 100)}%</span></div><input id="ed-drb" type="range" min="0" max="1" step="0.01" value="${activeRig.driveSynth.blend}" /></div>
+    `;
+    body.querySelectorAll<HTMLButtonElement>('[data-dmode]').forEach((b) => {
+      b.addEventListener('click', () => { activeRig.driveSynth.mode = Number(b.dataset.dmode); engine.setParam('driveMode', activeRig.driveSynth.mode); renderEditor(); renderStomps(); });
+    });
+    bindRange('ed-dr', 'ed-dr-v', 'driveAmount', (v) => (activeRig.driveSynth.drive = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-drt', 'ed-drt-v', 'driveToneHz', (v) => (activeRig.driveSynth.toneHz = v), (v) => `${Math.round(v)} Hz`);
+    bindRange('ed-drb', 'ed-drb-v', 'driveBlend', (v) => (activeRig.driveSynth.blend = v), (v) => `${Math.round(v * 100)}%`);
+  } else if (selectedEffect === 7) {
+    const chips = MOD_MODES.map((l, i) => `<button class="small ${activeRig.modulation.mode === i ? 'active' : ''}" data-mmode="${i}">${l}</button>`).join('');
+    body.innerHTML = `
+      <div class="chip-row" style="margin-bottom: 12px;">${chips}</div>
+      <div class="control-group"><div class="control-header"><span>LFO Rate</span><span id="ed-mr-v" class="control-val">${activeRig.modulation.rateHz.toFixed(2)} Hz</span></div><input id="ed-mr" type="range" min="0.1" max="8" step="0.05" value="${activeRig.modulation.rateHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>Depth</span><span id="ed-md-v" class="control-val">${Math.round(activeRig.modulation.depth * 100)}%</span></div><input id="ed-md" type="range" min="0" max="1" step="0.01" value="${activeRig.modulation.depth}" /></div>
+      <div class="control-group"><div class="control-header"><span>Feedback / Resonance</span><span id="ed-mfb-v" class="control-val">${Math.round(activeRig.modulation.feedback * 100)}%</span></div><input id="ed-mfb" type="range" min="0" max="0.85" step="0.01" value="${activeRig.modulation.feedback}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-mbl-v" class="control-val">${Math.round(activeRig.modulation.blend * 100)}%</span></div><input id="ed-mbl" type="range" min="0" max="1" step="0.01" value="${activeRig.modulation.blend}" /></div>
+    `;
+    body.querySelectorAll<HTMLButtonElement>('[data-mmode]').forEach((b) => {
+      b.addEventListener('click', () => { activeRig.modulation.mode = Number(b.dataset.mmode); engine.setParam('modMode', activeRig.modulation.mode); renderEditor(); renderStomps(); });
+    });
+    bindRange('ed-mr', 'ed-mr-v', 'modRateHz', (v) => (activeRig.modulation.rateHz = v), (v) => `${v.toFixed(2)} Hz`);
+    bindRange('ed-md', 'ed-md-v', 'modDepth', (v) => (activeRig.modulation.depth = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-mfb', 'ed-mfb-v', 'modFeedback', (v) => (activeRig.modulation.feedback = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-mbl', 'ed-mbl-v', 'modBlend', (v) => (activeRig.modulation.blend = v), (v) => `${Math.round(v * 100)}%`);
+  } else if (selectedEffect === 8) {
+    body.innerHTML = `
+      <div class="chip-row" style="margin-bottom: 12px;">
+        <button class="small primary" id="ed-delay-tap">Tap Tempo</button>
+        <button class="small ${activeRig.delay.trails ? 'active' : ''}" id="ed-delay-trails">Trails: ${activeRig.delay.trails ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="control-group"><div class="control-header"><span>Delay Time</span><span id="ed-dt-v" class="control-val">${Math.round(activeRig.delay.timeMs)} ms</span></div><input id="ed-dt" type="range" min="40" max="1500" step="5" value="${activeRig.delay.timeMs}" /></div>
+      <div class="control-group"><div class="control-header"><span>Feedback</span><span id="ed-dfb-v" class="control-val">${Math.round(activeRig.delay.feedback * 100)}%</span></div><input id="ed-dfb" type="range" min="0" max="0.92" step="0.01" value="${activeRig.delay.feedback}" /></div>
+      <div class="control-group"><div class="control-header"><span>Analog Tone (LPF)</span><span id="ed-dtone-v" class="control-val">${Math.round(activeRig.delay.toneHz)} Hz</span></div><input id="ed-dtone" type="range" min="1000" max="12000" step="100" value="${activeRig.delay.toneHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="ed-dbl-v" class="control-val">${Math.round(activeRig.delay.blend * 100)}%</span></div><input id="ed-dbl" type="range" min="0" max="1" step="0.01" value="${activeRig.delay.blend}" /></div>
+    `;
+    document.getElementById('ed-delay-tap')!.addEventListener('click', () => {
+      const now = performance.now();
+      if (lastTapTime > 0 && now - lastTapTime < 1600) {
+        const ms = Math.max(40, Math.min(1500, now - lastTapTime));
+        activeRig.delay.timeMs = ms;
+        engine.setParam('delayTimeMs', ms);
         renderEditor();
         renderStomps();
-      });
+      }
+      lastTapTime = now;
     });
-
-    document.getElementById('ed-g-freeze')!.addEventListener('click', () => {
-      activeRig.granular.freeze = !activeRig.granular.freeze;
-      engine.setParam('granularFreeze', activeRig.granular.freeze);
-      renderFreezePad();
-      renderEditor();
-    });
-
-    document.getElementById('ed-g-trails')!.addEventListener('click', () => {
-      activeRig.granular.trails = !activeRig.granular.trails;
-      engine.setParam('granularTrails', activeRig.granular.trails);
-      renderEditor();
-    });
-
-    (document.getElementById('ed-gdp') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.granular.delayPitch = v;
-      document.getElementById('ed-gdp-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('granularDelayPitch', v);
-    });
-    (document.getElementById('ed-gparam') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.granular.param = v;
-      document.getElementById('ed-gparam-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('granularParam', v);
-    });
-    (document.getElementById('ed-gchop') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.granular.chop = v;
-      document.getElementById('ed-gchop-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('granularChop', v);
-    });
-    (document.getElementById('ed-gfb') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.granular.feedback = v;
-      document.getElementById('ed-gfb-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('granularFeedback', v);
-    });
-    (document.getElementById('ed-gblend') as HTMLInputElement).addEventListener('input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      activeRig.granular.blend = v;
-      document.getElementById('ed-gblend-v')!.textContent = `${Math.round(v * 100)}%`;
-      engine.setParam('granularBlend', v);
-      renderStomps();
-    });
+    document.getElementById('ed-delay-trails')!.addEventListener('click', () => { activeRig.delay.trails = !activeRig.delay.trails; engine.setParam('delayTrails', activeRig.delay.trails); renderEditor(); });
+    bindRange('ed-dt', 'ed-dt-v', 'delayTimeMs', (v) => (activeRig.delay.timeMs = v), (v) => `${Math.round(v)} ms`);
+    bindRange('ed-dfb', 'ed-dfb-v', 'delayFeedback', (v) => (activeRig.delay.feedback = v), (v) => `${Math.round(v * 100)}%`);
+    bindRange('ed-dtone', 'ed-dtone-v', 'delayToneHz', (v) => (activeRig.delay.toneHz = v), (v) => `${Math.round(v)} Hz`);
+    bindRange('ed-dbl', 'ed-dbl-v', 'delayBlend', (v) => (activeRig.delay.blend = v), (v) => `${Math.round(v * 100)}%`);
   }
 }
 
@@ -769,6 +705,7 @@ document.getElementById('btn-freeze-pad')!.addEventListener('click', () => {
   engine.setParam('granularFreeze', activeRig.granular.freeze);
   renderFreezePad();
   if (activeTab === 'chain' && selectedEffect === 3) renderEditor();
+  pushRemoteState();
 });
 
 function switchTab(tab: 'perform' | 'chain' | 'io'): void {
@@ -785,18 +722,14 @@ document.getElementById('tab-perform')!.addEventListener('click', () => switchTa
 document.getElementById('tab-chain')!.addEventListener('click', () => switchTab('chain'));
 document.getElementById('tab-io')!.addEventListener('click', () => switchTab('io'));
 
-document.getElementById('btn-editor-bypass')!.addEventListener('click', () => {
-  toggleEffectBypass(selectedEffect);
-});
+document.getElementById('btn-editor-bypass')!.addEventListener('click', () => toggleEffectBypass(selectedEffect));
 
 document.getElementById('btn-save-preset')!.addEventListener('click', () => {
   presets[activePresetIdx] = structuredClone(activeRig);
   savePresets(presets);
   const btn = document.getElementById('btn-save-preset')!;
   btn.textContent = 'Saved!';
-  setTimeout(() => {
-    btn.textContent = 'Save to Active Slot';
-  }, 1100);
+  setTimeout(() => { btn.textContent = 'Save to Active Slot'; }, 1100);
 });
 
 // XY Pad Pointer & Keyboard Handling
@@ -861,6 +794,33 @@ document.getElementById('xy-select-y')!.addEventListener('change', (e) => {
   renderXyControls();
 });
 
+// Remote Bridge Wiring
+remote.onStatus = (status, lanUrl) => {
+  document.getElementById('remote-status')!.textContent = status;
+  document.getElementById('remote-url')!.textContent = lanUrl ?? '—';
+  if (status === 'Connected') pushRemoteState();
+};
+
+remote.onCommand = (cmd: RemoteCommand) => {
+  if (cmd.action === 'selectPreset' && typeof cmd.idx === 'number') {
+    selectPresetByIdx(cmd.idx);
+  } else if (cmd.action === 'toggleStomp' && typeof cmd.id === 'number') {
+    toggleEffectBypass(cmd.id);
+  } else if (cmd.action === 'toggleFreeze') {
+    document.getElementById('btn-freeze-pad')!.click();
+  } else if (cmd.action === 'killWet') {
+    btnKillWet.click();
+  } else if (cmd.action === 'toggleBypassAll') {
+    btnBypassAll.click();
+  } else if (cmd.action === 'togglePanicMute') {
+    btnPanicMute.click();
+  }
+};
+
+document.getElementById('btn-remote-connect')!.addEventListener('click', () => {
+  void remote.connect(5174);
+});
+
 // Engine & Global Controls
 engine.onStatus = (msg) => {
   statusPill.textContent = msg;
@@ -892,9 +852,7 @@ engine.onDiagnostics = (d: AudioDiagnostics) => {
 
 engine.onLatencyResult = (res) => {
   const el = document.getElementById('diag-measured')!;
-  el.textContent = res
-    ? `${res.latencyMs.toFixed(2)} ms (${res.samples} samples)`
-    : 'No pulse detected';
+  el.textContent = res ? `${res.latencyMs.toFixed(2)} ms (${res.samples} samples)` : 'No pulse detected';
 };
 
 function syncEngineRunningUi(running: boolean, activeMode: InputSourceMode = 'mic'): void {
@@ -928,7 +886,6 @@ btnStart.addEventListener('click', async () => {
     syncEngineRunningUi(false);
     return;
   }
-
   try {
     const mode = await engine.start(true);
     syncEngineRunningUi(true, mode);
@@ -942,6 +899,7 @@ btnBypassAll.addEventListener('click', () => {
   isBypassAll = !isBypassAll;
   btnBypassAll.classList.toggle('active', isBypassAll);
   engine.setParam('bypass', isBypassAll);
+  pushRemoteState();
 });
 
 btnKillWet.addEventListener('click', () => {
@@ -951,6 +909,7 @@ btnKillWet.addEventListener('click', () => {
   if (activeTab === 'chain' && selectedEffect === 3) renderEditor();
   btnKillWet.classList.add('active');
   setTimeout(() => btnKillWet.classList.remove('active'), 250);
+  pushRemoteState();
 });
 
 btnPanicMute.addEventListener('click', () => {
@@ -958,6 +917,7 @@ btnPanicMute.addEventListener('click', () => {
   btnPanicMute.classList.toggle('active', isPanicMute);
   btnPanicMute.textContent = isPanicMute ? 'MUTED' : 'Panic Mute';
   engine.setParam('panicMute', isPanicMute);
+  pushRemoteState();
 });
 
 btnLoopback.addEventListener('click', () => {

@@ -1,7 +1,12 @@
+pub mod compressor;
+pub mod delay;
+pub mod drive_synth;
 pub mod granular;
+pub mod modulation;
 pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
+pub mod tone_eq;
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -10,6 +15,11 @@ pub enum EffectId {
     RingMod = 1,
     Reverb = 2,
     Granular = 3,
+    Compressor = 4,
+    ToneEq = 5,
+    DriveSynth = 6,
+    Modulation = 7,
+    Delay = 8,
 }
 
 impl EffectId {
@@ -19,6 +29,11 @@ impl EffectId {
             1 => Some(Self::RingMod),
             2 => Some(Self::Reverb),
             3 => Some(Self::Granular),
+            4 => Some(Self::Compressor),
+            5 => Some(Self::ToneEq),
+            6 => Some(Self::DriveSynth),
+            7 => Some(Self::Modulation),
+            8 => Some(Self::Delay),
             _ => None,
         }
     }

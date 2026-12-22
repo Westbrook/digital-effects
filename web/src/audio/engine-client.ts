@@ -1,4 +1,4 @@
-import { EffectIdNum, RigPreset } from './presets';
+import { ChainOrder9, EffectIdNum, RigPreset } from './presets';
 
 export interface MeterSnapshot {
   inputPeak: number;
@@ -308,7 +308,7 @@ export class DspEngineClient {
     this.worklet?.port.postMessage({ type: 'param', name, value });
   }
 
-  setChainOrder(order: [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum]): void {
+  setChainOrder(order: ChainOrder9): void {
     this.worklet?.port.postMessage({ type: 'chain-order', order });
   }
 
@@ -323,16 +323,48 @@ export class DspEngineClient {
   applyPreset(preset: RigPreset): void {
     this.setChainOrder(preset.chainOrder);
 
+    this.setEffectBypass(4, preset.compressor.bypassed);
+    this.setParam('compSustain', preset.compressor.sustain);
+    this.setParam('compAttackMs', preset.compressor.attackMs);
+    this.setParam('compLevelDb', preset.compressor.levelDb);
+    this.setParam('compBlend', preset.compressor.blend);
+
+    this.setEffectBypass(5, preset.toneEq.bypassed);
+    this.setParam('eqLowDb', preset.toneEq.lowDb);
+    this.setParam('eqMidDb', preset.toneEq.midDb);
+    this.setParam('eqHighDb', preset.toneEq.highDb);
+    this.setParam('eqVoicing', preset.toneEq.voicing);
+
     this.setEffectBypass(0, preset.pitch.bypassed);
     this.setParam('pitchSemitones', preset.pitch.semitones);
     this.setParam('pitchBlend', preset.pitch.blend);
     this.setParam('pitchToneHz', preset.pitch.toneHz);
+
+    this.setEffectBypass(6, preset.driveSynth.bypassed);
+    this.setParam('driveMode', preset.driveSynth.mode);
+    this.setParam('driveAmount', preset.driveSynth.drive);
+    this.setParam('driveToneHz', preset.driveSynth.toneHz);
+    this.setParam('driveBlend', preset.driveSynth.blend);
 
     this.setEffectBypass(1, preset.ring.bypassed);
     this.setParam('ringFreqHz', preset.ring.freqHz);
     this.setParam('ringWaveform', preset.ring.waveform);
     this.setParam('ringEnvMod', preset.ring.envMod);
     this.setParam('ringBlend', preset.ring.blend);
+
+    this.setEffectBypass(7, preset.modulation.bypassed);
+    this.setParam('modMode', preset.modulation.mode);
+    this.setParam('modRateHz', preset.modulation.rateHz);
+    this.setParam('modDepth', preset.modulation.depth);
+    this.setParam('modFeedback', preset.modulation.feedback);
+    this.setParam('modBlend', preset.modulation.blend);
+
+    this.setEffectBypass(8, preset.delay.bypassed);
+    this.setParam('delayTimeMs', preset.delay.timeMs);
+    this.setParam('delayFeedback', preset.delay.feedback);
+    this.setParam('delayToneHz', preset.delay.toneHz);
+    this.setParam('delayBlend', preset.delay.blend);
+    this.setParam('delayTrails', preset.delay.trails);
 
     this.setEffectBypass(3, preset.granular.bypassed);
     this.setParam('granularMode', preset.granular.mode);

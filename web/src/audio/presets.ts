@@ -1,4 +1,4 @@
-export type EffectIdNum = 0 | 1 | 2 | 3; // 0: PitchOctave, 1: RingMod, 2: Reverb, 3: Granular
+export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export const GRANULAR_MODES = [
   'Delay + Density',
@@ -10,6 +10,10 @@ export const GRANULAR_MODES = [
   'Pitch + LFO',
   'Pitch + Density',
 ] as const;
+
+export const EQ_VOICINGS = ['Flat', 'Warm Horn', 'Presence', 'Sub-Scoop'] as const;
+export const DRIVE_MODES = ['Warm OD', 'Brass Fuzz', 'Square Synth'] as const;
+export const MOD_MODES = ['Chorus', 'Flanger', 'Phaser', 'Tremolo'] as const;
 
 export interface MacroTarget {
   param:
@@ -23,7 +27,11 @@ export interface MacroTarget {
     | 'granularParam'
     | 'granularChop'
     | 'granularFeedback'
-    | 'granularBlend';
+    | 'granularBlend'
+    | 'driveAmount'
+    | 'modRateHz'
+    | 'delayTimeMs'
+    | 'delayFeedback';
   label: string;
   min: number;
   max: number;
@@ -39,28 +47,40 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'pitchBlend', label: 'Pitch Blend', min: 0, max: 1 },
   { param: 'ringFreqHz', label: 'Ring Mod Freq (Hz)', min: 15, max: 800 },
   { param: 'ringBlend', label: 'Ring Mod Blend', min: 0, max: 1 },
+  { param: 'driveAmount', label: 'Drive / Fuzz Amount', min: 0, max: 1 },
+  { param: 'modRateHz', label: 'Modulation Rate (Hz)', min: 0.1, max: 8.0 },
+  { param: 'delayTimeMs', label: 'Delay Time (ms)', min: 40, max: 1500 },
+  { param: 'delayFeedback', label: 'Delay Feedback', min: 0, max: 0.92 },
   { param: 'reverbDecay', label: 'Reverb Decay', min: 0.1, max: 0.96 },
   { param: 'reverbBlend', label: 'Reverb Blend', min: 0, max: 0.9 },
 ];
+
+export type ChainOrder9 = [
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+  EffectIdNum,
+];
+
+export const DEFAULT_CHAIN_ORDER: ChainOrder9 = [4, 5, 0, 6, 1, 7, 8, 3, 2];
 
 export interface RigPreset {
   id: string;
   name: string;
   tag: string;
-  chainOrder: [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum];
-  pitch: {
-    bypassed: boolean;
-    semitones: number;
-    blend: number;
-    toneHz: number;
-  };
-  ring: {
-    bypassed: boolean;
-    freqHz: number;
-    waveform: 0 | 1;
-    envMod: number;
-    blend: number;
-  };
+  chainOrder: ChainOrder9;
+  compressor: { bypassed: boolean; sustain: number; attackMs: number; levelDb: number; blend: number };
+  toneEq: { bypassed: boolean; lowDb: number; midDb: number; highDb: number; voicing: number };
+  pitch: { bypassed: boolean; semitones: number; blend: number; toneHz: number };
+  driveSynth: { bypassed: boolean; mode: number; drive: number; toneHz: number; blend: number };
+  ring: { bypassed: boolean; freqHz: number; waveform: 0 | 1; envMod: number; blend: number };
+  modulation: { bypassed: boolean; mode: number; rateHz: number; depth: number; feedback: number; blend: number };
+  delay: { bypassed: boolean; timeMs: number; feedback: number; toneHz: number; blend: number; trails: boolean };
   granular: {
     bypassed: boolean;
     mode: number;
@@ -85,17 +105,38 @@ export interface RigPreset {
   macroY: MacroTarget['param'];
 }
 
+const baseBlocks = () => ({
+  compressor: { bypassed: false, sustain: 0.4, attackMs: 14, levelDb: 2, blend: 0.7 },
+  toneEq: { bypassed: true, lowDb: 0, midDb: 0, highDb: 0, voicing: 1 },
+  pitch: { bypassed: true, semitones: -12, blend: 0.45, toneHz: 4500 },
+  driveSynth: { bypassed: true, mode: 0, drive: 0.45, toneHz: 3200, blend: 0.55 },
+  ring: { bypassed: true, freqHz: 110, waveform: 0 as 0 | 1, envMod: 0.25, blend: 0.45 },
+  modulation: { bypassed: true, mode: 0, rateHz: 1.2, depth: 0.55, feedback: 0.25, blend: 0.45 },
+  delay: { bypassed: true, timeMs: 360, feedback: 0.42, toneHz: 4200, blend: 0.35, trails: true },
+  granular: {
+    bypassed: true,
+    mode: 0,
+    blend: 0.48,
+    feedback: 0.5,
+    delayPitch: 0.3,
+    param: 0.5,
+    chop: 0.35,
+    freeze: false,
+    trails: true,
+  },
+  reverb: { bypassed: false, decay: 0.65, damping: 0.4, preDelayMs: 20, modDepth: 0.25, blend: 0.32, trails: true },
+});
+
 export const DEFAULT_PRESETS: RigPreset[] = [
   {
+    ...baseBlocks(),
     id: 'particle-cloud',
     name: 'Particle Cloud',
     tag: 'Granular',
-    chainOrder: [0, 1, 3, 2],
-    pitch: { bypassed: true, semitones: -12, blend: 0.4, toneHz: 5500 },
-    ring: { bypassed: true, freqHz: 110, waveform: 0, envMod: 0.2, blend: 0.35 },
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
     granular: {
       bypassed: false,
-      mode: 3, // Delay + Random Pitch
+      mode: 3,
       blend: 0.48,
       feedback: 0.55,
       delayPitch: 0.28,
@@ -104,20 +145,19 @@ export const DEFAULT_PRESETS: RigPreset[] = [
       freeze: false,
       trails: true,
     },
-    reverb: { bypassed: false, decay: 0.68, damping: 0.4, preDelayMs: 22, modDepth: 0.25, blend: 0.34, trails: true },
     macroX: 'granularDelayPitch',
     macroY: 'granularFeedback',
   },
   {
+    ...baseBlocks(),
     id: 'reverse-glitch',
     name: 'Reverse Glitch',
     tag: 'Particle',
-    chainOrder: [0, 1, 3, 2],
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
     pitch: { bypassed: false, semitones: -12, blend: 0.35, toneHz: 3200 },
-    ring: { bypassed: true, freqHz: 95, waveform: 0, envMod: 0.2, blend: 0.3 },
     granular: {
       bypassed: false,
-      mode: 2, // Delay + Reverse
+      mode: 2,
       blend: 0.55,
       feedback: 0.48,
       delayPitch: 0.22,
@@ -126,65 +166,45 @@ export const DEFAULT_PRESETS: RigPreset[] = [
       freeze: false,
       trails: true,
     },
-    reverb: { bypassed: false, decay: 0.55, damping: 0.45, preDelayMs: 16, modDepth: 0.2, blend: 0.28, trails: true },
     macroX: 'granularChop',
     macroY: 'granularParam',
   },
   {
-    id: 'sub-funk',
-    name: 'Sub-Octave Funk',
-    tag: 'Bass',
-    chainOrder: [0, 1, 3, 2],
+    ...baseBlocks(),
+    id: 'sub-synth-funk',
+    name: 'Sub-Synth Funk',
+    tag: 'ME-50',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
     pitch: { bypassed: false, semitones: -12, blend: 0.55, toneHz: 2400 },
-    ring: { bypassed: true, freqHz: 85, waveform: 0, envMod: 0.15, blend: 0.3 },
-    granular: {
-      bypassed: true,
-      mode: 0,
-      blend: 0.4,
-      feedback: 0.35,
-      delayPitch: 0.2,
-      param: 0.5,
-      chop: 0.3,
-      freeze: false,
-      trails: true,
-    },
+    driveSynth: { bypassed: false, mode: 2, drive: 0.55, toneHz: 2200, blend: 0.45 },
     reverb: { bypassed: false, decay: 0.35, damping: 0.55, preDelayMs: 10, modDepth: 0.1, blend: 0.18, trails: true },
-    macroX: 'pitchBlend',
-    macroY: 'reverbBlend',
+    macroX: 'driveAmount',
+    macroY: 'pitchBlend',
   },
   {
-    id: 'ring-swell',
-    name: 'Bell Ring Swell',
-    tag: 'Synth',
-    chainOrder: [0, 1, 3, 2],
-    pitch: { bypassed: true, semitones: -12, blend: 0.4, toneHz: 5000 },
-    ring: { bypassed: false, freqHz: 130, waveform: 0, envMod: 0.65, blend: 0.5 },
-    granular: {
-      bypassed: true,
-      mode: 1,
-      blend: 0.45,
-      feedback: 0.4,
-      delayPitch: 0.3,
-      param: 0.4,
-      chop: 0.35,
-      freeze: false,
-      trails: true,
-    },
-    reverb: { bypassed: false, decay: 0.72, damping: 0.35, preDelayMs: 25, modDepth: 0.35, blend: 0.4, trails: true },
+    ...baseBlocks(),
+    id: 'ring-chorus-delay',
+    name: 'Ring Chorus Space',
+    tag: 'Mod+Delay',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    ring: { bypassed: false, freqHz: 130, waveform: 0, envMod: 0.6, blend: 0.45 },
+    modulation: { bypassed: false, mode: 0, rateHz: 1.1, depth: 0.6, feedback: 0.25, blend: 0.48 },
+    delay: { bypassed: false, timeMs: 420, feedback: 0.48, toneHz: 3600, blend: 0.38, trails: true },
     macroX: 'ringFreqHz',
-    macroY: 'ringBlend',
+    macroY: 'delayFeedback',
   },
   {
+    ...baseBlocks(),
     id: 'fifth-cathedral',
     name: '5th Cathedral',
     tag: 'Harmony',
-    chainOrder: [0, 3, 1, 2],
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    toneEq: { bypassed: false, lowDb: 1, midDb: -1, highDb: 2, voicing: 1 },
     pitch: { bypassed: false, semitones: 7, blend: 0.42, toneHz: 4200 },
-    ring: { bypassed: true, freqHz: 95, waveform: 1, envMod: 0.1, blend: 0.25 },
     granular: {
       bypassed: false,
-      mode: 7, // Pitch + Density
-      blend: 0.32,
+      mode: 7,
+      blend: 0.3,
       feedback: 0.42,
       delayPitch: 0.75,
       param: 0.6,
@@ -197,30 +217,22 @@ export const DEFAULT_PRESETS: RigPreset[] = [
     macroY: 'reverbDecay',
   },
   {
+    ...baseBlocks(),
     id: 'dry-ref',
     name: 'Dry Reference',
     tag: 'Bypassed',
-    chainOrder: [0, 1, 3, 2],
-    pitch: { bypassed: true, semitones: -12, blend: 0.5, toneHz: 6000 },
-    ring: { bypassed: true, freqHz: 110, waveform: 0, envMod: 0.25, blend: 0.5 },
-    granular: {
-      bypassed: true,
-      mode: 0,
-      blend: 0.5,
-      feedback: 0.4,
-      delayPitch: 0.35,
-      param: 0.5,
-      chop: 0.35,
-      freeze: false,
-      trails: false,
-    },
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    compressor: { bypassed: true, sustain: 0.4, attackMs: 14, levelDb: 0, blend: 0.7 },
     reverb: { bypassed: true, decay: 0.5, damping: 0.4, preDelayMs: 18, modDepth: 0.2, blend: 0.25, trails: false },
     macroX: 'reverbBlend',
-    macroY: 'granularBlend',
+    macroY: 'delayBlend' as unknown as MacroTarget['param'],
   },
 ];
 
-const STORAGE_KEY = 'trombone-dsp-presets-v2';
+// Ensure Dry Reference macroY is valid
+DEFAULT_PRESETS[5].macroY = 'granularBlend';
+
+const STORAGE_KEY = 'trombone-dsp-presets-v3';
 
 export function loadPresets(): RigPreset[] {
   try {
