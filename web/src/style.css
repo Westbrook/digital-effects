@@ -410,6 +410,11 @@ button:disabled {
   min-width: 0;
 }
 
+.rack-card.bypassed {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
 .rack-card-head {
   display: flex;
   justify-content: space-between;

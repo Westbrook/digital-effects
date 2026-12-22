@@ -43,6 +43,7 @@ let activeTab: 'perform' | 'chain' | 'io' = 'perform';
 let engineRunning = false;
 let isBypassAll = false;
 let isPanicMute = false;
+let showAllInRack = false;
 let lastTapTime = 0;
 const minimizedEffects = new Set<EffectIdNum>();
 
@@ -116,7 +117,10 @@ app.innerHTML = `
         </div>
 
         <div class="card">
-          <h2>Active Effects Rack</h2>
+          <div class="card-header">
+            <h2>Effects Rack</h2>
+            <button id="btn-show-all-rack" class="small">Show All 9</button>
+          </div>
           <div id="active-rack" class="active-rack"></div>
         </div>
       </div>
@@ -373,18 +377,25 @@ function renderFreezePad(): void {
 function renderActiveRack(): void {
   const dock = document.getElementById('bypass-dock')!;
   const rack = document.getElementById('active-rack')!;
+  const showAllBtn = document.getElementById('btn-show-all-rack') as HTMLButtonElement;
+  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 9';
+  showAllBtn.classList.toggle('active', showAllInRack);
 
   const bypassedIds = activeRig.chainOrder.filter((id) => isEffectBypassed(id));
   const activeIds = activeRig.chainOrder.filter((id) => !isEffectBypassed(id));
   const minimizedActiveIds = activeIds.filter((id) => minimizedEffects.has(id));
-  const expandedActiveIds = activeIds.filter((id) => !minimizedEffects.has(id));
+  const dockBypassedIds = showAllInRack ? [] : bypassedIds;
+
+  const rackIds = showAllInRack
+    ? activeRig.chainOrder.filter((id) => !minimizedEffects.has(id))
+    : activeIds.filter((id) => !minimizedEffects.has(id));
 
   const dockPills = [
     ...minimizedActiveIds.map(
       (id) =>
         `<button class="bypass-pill active-min" data-expand="${id}" aria-label="Expand ${EFFECT_NAMES[id]} controls">ON &bull; ${EFFECT_NAMES[id]}</button>`
     ),
-    ...bypassedIds.map(
+    ...dockBypassedIds.map(
       (id) =>
         `<button class="bypass-pill" data-activate="${id}" aria-label="Enable ${EFFECT_NAMES[id]}">+ ${EFFECT_NAMES[id]}</button>`
     ),
@@ -392,7 +403,7 @@ function renderActiveRack(): void {
 
   dock.innerHTML =
     dockPills.length === 0
-      ? '<span class="subtitle">All 9 effects expanded in rack below.</span>'
+      ? `<span class="subtitle">${showAllInRack ? 'All 9 effects shown in rack below.' : 'All 9 effects expanded in rack below.'}</span>`
       : dockPills.join('');
 
   dock.querySelectorAll<HTMLButtonElement>('[data-expand]').forEach((btn) => {
@@ -410,33 +421,34 @@ function renderActiveRack(): void {
     });
   });
 
-  if (activeIds.length === 0) {
+  if (!showAllInRack && activeIds.length === 0) {
     rack.innerHTML =
-      '<div class="rack-empty">All effects bypassed. Tap any effect pill above to bring its live controls into the rack.</div>';
+      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 9" to view the full pedalboard.</div>';
     return;
   }
 
-  if (expandedActiveIds.length === 0) {
+  if (rackIds.length === 0) {
     rack.innerHTML =
       '<div class="rack-empty">All active effects are minimized in the dock above (still processing audio). Tap any green pill to expand its controls.</div>';
     return;
   }
 
-  rack.innerHTML = expandedActiveIds
-    .map(
-      (id) => `
-      <div class="rack-card">
+  rack.innerHTML = rackIds
+    .map((id) => {
+      const bypassed = isEffectBypassed(id);
+      return `
+      <div class="rack-card ${bypassed ? 'bypassed' : ''}">
         <div class="rack-card-head">
           <span class="rack-card-title">${EFFECT_NAMES[id]}</span>
           <div class="rack-card-actions">
-            <button class="small" data-rack-min="${id}" aria-label="Minimize ${EFFECT_NAMES[id]}">Min</button>
-            <button class="small stomp-on" data-rack-bypass="${id}" aria-label="Bypass ${EFFECT_NAMES[id]}">ON</button>
+            ${!bypassed ? `<button class="small" data-rack-min="${id}" aria-label="Minimize ${EFFECT_NAMES[id]}">Min</button>` : ''}
+            <button class="small ${!bypassed ? 'stomp-on' : ''}" data-rack-bypass="${id}" aria-label="${bypassed ? 'Enable' : 'Bypass'} ${EFFECT_NAMES[id]}">${bypassed ? 'OFF' : 'ON'}</button>
           </div>
         </div>
         ${renderEffectControlsHtml(id, `r${id}-`)}
       </div>
-    `
-    )
+    `;
+    })
     .join('');
 
   rack.querySelectorAll<HTMLButtonElement>('[data-rack-min]').forEach((btn) => {
@@ -452,7 +464,7 @@ function renderActiveRack(): void {
     });
   });
 
-  expandedActiveIds.forEach((id) => {
+  rackIds.forEach((id) => {
     bindEffectControls(id, `r${id}-`, () => {
       if (activeTab === 'chain' && selectedEffect === id) renderEditor();
       updateXyPuckAndReadout();
@@ -784,6 +796,11 @@ function renderAll(): void {
   renderChain();
   renderEditor();
 }
+
+document.getElementById('btn-show-all-rack')!.addEventListener('click', () => {
+  showAllInRack = !showAllInRack;
+  renderActiveRack();
+});
 
 document.getElementById('btn-freeze-pad')!.addEventListener('click', () => {
   activeRig.granular.freeze = !activeRig.granular.freeze;
