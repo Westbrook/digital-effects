@@ -6,6 +6,7 @@ pub mod modulation;
 pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
+pub mod tape_delay;
 pub mod tone_eq;
 
 #[repr(u8)]
@@ -20,6 +21,7 @@ pub enum EffectId {
     DriveSynth = 6,
     Modulation = 7,
     Delay = 8,
+    TapeDelay = 9,
 }
 
 impl EffectId {
@@ -34,6 +36,7 @@ impl EffectId {
             6 => Some(Self::DriveSynth),
             7 => Some(Self::Modulation),
             8 => Some(Self::Delay),
+            9 => Some(Self::TapeDelay),
             _ => None,
         }
     }

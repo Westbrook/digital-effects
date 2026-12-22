@@ -8,14 +8,14 @@ use conditioning::{db_to_linear, flush_denormal, HighPassFilter, NoiseGate, Safe
 use effects::{
     compressor::Compressor, delay::Delay, drive_synth::DriveSynth, granular::GranularDelay,
     modulation::Modulation, pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod,
-    tone_eq::ToneEq, EffectId,
+    tape_delay::TapeDelay, tone_eq::ToneEq, EffectId,
 };
 
 pub const MAX_BLOCK_SIZE: usize = 1024;
-pub const NUM_EFFECTS: usize = 9;
+pub const NUM_EFFECTS: usize = 10;
 
-/// Phase 3 complete ME-50 + Particle 1 DSP engine:
-/// Input Conditioning -> Reorderable 9-Slot Chain -> Safety Limiter.
+/// Phase 4 complete ME-50 + Particle 1 + El Capistan Tape Delay DSP engine:
+/// Input Conditioning -> Reorderable 10-Slot Chain -> Safety Limiter.
 pub struct DspEngine {
     sample_rate: f32,
     input_trim: f32,
@@ -29,7 +29,7 @@ pub struct DspEngine {
     bypass_all: bool,
     panic_mute: bool,
 
-    // Reorderable 9-slot effect chain
+    // Reorderable 10-slot effect chain
     pub chain_order: [EffectId; NUM_EFFECTS],
     pub compressor: Compressor,
     pub tone_eq: ToneEq,
@@ -38,6 +38,7 @@ pub struct DspEngine {
     pub ring_mod: RingMod,
     pub modulation: Modulation,
     pub delay: Delay,
+    pub tape_delay: TapeDelay,
     pub granular: GranularDelay,
     pub reverb: Reverb,
 
@@ -73,6 +74,7 @@ impl DspEngine {
                 EffectId::RingMod,
                 EffectId::Modulation,
                 EffectId::Delay,
+                EffectId::TapeDelay,
                 EffectId::Granular,
                 EffectId::Reverb,
             ],
@@ -83,6 +85,7 @@ impl DspEngine {
             ring_mod: RingMod::new(sr),
             modulation: Modulation::new(sr),
             delay: Delay::new(sr),
+            tape_delay: TapeDelay::new(sr),
             granular: GranularDelay::new(sr),
             reverb: Reverb::new(sr),
             input_peak: 0.0,
@@ -134,6 +137,7 @@ impl DspEngine {
         self.ring_mod.reset();
         self.modulation.reset();
         self.delay.reset();
+        self.tape_delay.reset();
         self.granular.reset();
         self.reverb.reset();
     }
@@ -180,6 +184,24 @@ impl DspEngine {
             Some(EffectId::DriveSynth) => self.drive_synth.bypassed = bypassed,
             Some(EffectId::Modulation) => self.modulation.bypassed = bypassed,
             Some(EffectId::Delay) => self.delay.bypassed = bypassed,
+            Some(EffectId::TapeDelay) => self.tape_delay.bypassed = bypassed,
+            None => {}
+        }
+    }
+
+    /// Clears any buffered audio/state for a single effect without affecting other effects.
+    pub fn clear_effect(&mut self, effect_id: u8) {
+        match EffectId::from_u8(effect_id) {
+            Some(EffectId::PitchOctave) => self.pitch_octave.reset(),
+            Some(EffectId::RingMod) => self.ring_mod.reset(),
+            Some(EffectId::Reverb) => self.reverb.reset(),
+            Some(EffectId::Granular) => self.granular.reset(),
+            Some(EffectId::Compressor) => self.compressor.reset(),
+            Some(EffectId::ToneEq) => self.tone_eq.reset(),
+            Some(EffectId::DriveSynth) => self.drive_synth.reset(),
+            Some(EffectId::Modulation) => self.modulation.reset(),
+            Some(EffectId::Delay) => self.delay.reset(),
+            Some(EffectId::TapeDelay) => self.tape_delay.reset(),
             None => {}
         }
     }
@@ -250,6 +272,7 @@ impl DspEngine {
                         EffectId::RingMod => self.ring_mod.process(sig),
                         EffectId::Modulation => self.modulation.process(sig),
                         EffectId::Delay => self.delay.process(sig),
+                        EffectId::TapeDelay => self.tape_delay.process(sig),
                         EffectId::Granular => self.granular.process(sig),
                         EffectId::Reverb => self.reverb.process(sig),
                     };
@@ -376,12 +399,12 @@ pub extern "C" fn dsp_swap_chain_slots(a: u8, b: u8) {
 }
 
 #[no_mangle]
-pub extern "C" fn dsp_set_chain_order_9(
-    s0: u8, s1: u8, s2: u8, s3: u8, s4: u8, s5: u8, s6: u8, s7: u8, s8: u8,
+pub extern "C" fn dsp_set_chain_order_10(
+    s0: u8, s1: u8, s2: u8, s3: u8, s4: u8, s5: u8, s6: u8, s7: u8, s8: u8, s9: u8,
 ) {
     unsafe {
         with_engine(|e| {
-            e.set_chain_order_slice(&[s0, s1, s2, s3, s4, s5, s6, s7, s8]);
+            e.set_chain_order_slice(&[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9]);
         });
     }
 }
@@ -389,6 +412,11 @@ pub extern "C" fn dsp_set_chain_order_9(
 #[no_mangle]
 pub extern "C" fn dsp_set_effect_bypass(effect_id: u8, bypassed: i32) {
     unsafe { with_engine(|e| e.set_effect_bypass(effect_id, bypassed != 0)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_clear_effect(effect_id: u8) {
+    unsafe { with_engine(|e| e.clear_effect(effect_id)); }
 }
 
 // Pitch/Octave Params
@@ -581,6 +609,36 @@ pub extern "C" fn dsp_delay_set_trails(trails: i32) {
     unsafe { with_engine(|e| e.delay.trails = trails != 0); }
 }
 
+// Tape Delay Params
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_head_mode(mode: u8) {
+    unsafe { with_engine(|e| e.tape_delay.set_head_mode(mode)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_time_ms(ms: f32) {
+    unsafe { with_engine(|e| e.tape_delay.set_time_ms(ms)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_repeats(repeats: f32) {
+    unsafe { with_engine(|e| e.tape_delay.set_repeats(repeats)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_wow_flutter(amount: f32) {
+    unsafe { with_engine(|e| e.tape_delay.set_wow_flutter(amount)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_tape_age(age: f32) {
+    unsafe { with_engine(|e| e.tape_delay.set_tape_age(age)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_blend(blend: f32) {
+    unsafe { with_engine(|e| e.tape_delay.set_blend(blend)); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_tape_set_trails(trails: i32) {
+    unsafe { with_engine(|e| e.tape_delay.trails = trails != 0); }
+}
+
 // Metering Getters
 #[no_mangle]
 pub extern "C" fn dsp_get_input_peak() -> f32 {
@@ -657,10 +715,10 @@ mod tests {
     }
 
     #[test]
-    fn full_nine_effect_chain_is_finite_and_stable() {
+    fn full_ten_effect_chain_is_finite_and_stable() {
         let mut engine = DspEngine::new(48_000.0);
         engine.set_gate_enabled(false);
-        for id in 0..9 {
+        for id in 0..10 {
             engine.set_effect_bypass(id, false);
         }
         let mut input = [0.0_f32; 128];
@@ -678,8 +736,61 @@ mod tests {
     #[test]
     fn chain_reordering_validates_unique_slots() {
         let mut engine = DspEngine::new(48_000.0);
-        assert!(engine.set_chain_order_slice(&[8, 7, 6, 5, 4, 3, 2, 1, 0]));
-        assert!(!engine.set_chain_order_slice(&[0, 0, 1, 2, 3, 4, 5, 6, 7]));
+        assert!(engine.set_chain_order_slice(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
+        assert!(!engine.set_chain_order_slice(&[0, 0, 1, 2, 3, 4, 5, 6, 7, 8]));
         assert!(engine.swap_chain_slots(0, 1));
+    }
+
+    #[test]
+    fn buffered_effects_preserve_trails_on_bypass_and_clear_on_reset() {
+        let buffered_ids = [
+            EffectId::Reverb as u8,
+            EffectId::Granular as u8,
+            EffectId::Delay as u8,
+            EffectId::TapeDelay as u8,
+        ];
+        for id in buffered_ids {
+            let mut engine = DspEngine::new(48_000.0);
+            engine.set_gate_enabled(false);
+            engine.set_hpf_hz(120.0);
+            for other in 0..10 {
+                engine.set_effect_bypass(other, true);
+            }
+            engine.set_effect_bypass(id, false);
+            engine.delay.set_time_ms(80.0);
+            engine.delay.set_feedback(0.75);
+            engine.tape_delay.set_time_ms(80.0);
+            engine.tape_delay.set_repeats(0.75);
+
+            // Feed 0.4s of tone to populate buffers
+            let mut input = [0.0_f32; 128];
+            let mut output = [0.0_f32; 128];
+            for b in 0..150 {
+                for i in 0..128 {
+                    let t = (b * 128 + i) as f32 / 48_000.0;
+                    input[i] = 0.4 * (2.0 * PI * 220.0 * t).sin();
+                }
+                engine.process_block(&input, &mut output);
+            }
+
+            // Bypass effect while feeding silence: trails must continue
+            engine.set_effect_bypass(id, true);
+            let silence = [0.0_f32; 128];
+            let mut max_tail = 0.0_f32;
+            for _ in 0..40 {
+                engine.process_block(&silence, &mut output);
+                for &s in &output {
+                    max_tail = max_tail.max(s.abs());
+                }
+            }
+            assert!(max_tail > 1e-4, "Effect {} did not preserve trails when bypassed", id);
+
+            // Clear effect buffer: after flushing safety limiter lookahead (~2ms), output must be silence
+            engine.clear_effect(id);
+            engine.process_block(&silence, &mut output);
+            engine.process_block(&silence, &mut output);
+            let after_clear = output.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()));
+            assert!(after_clear < 1e-6, "Effect {} did not clear buffer: {}", id, after_clear);
+        }
     }
 }

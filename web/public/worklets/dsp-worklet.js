@@ -23,14 +23,16 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
-      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 9) {
-        this.wasm.dsp_set_chain_order_9(
+      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 10) {
+        this.wasm.dsp_set_chain_order_10(
           msg.order[0], msg.order[1], msg.order[2],
           msg.order[3], msg.order[4], msg.order[5],
-          msg.order[6], msg.order[7], msg.order[8]
+          msg.order[6], msg.order[7], msg.order[8], msg.order[9]
         );
       } else if (msg.type === 'effect-bypass' && this.ready) {
         this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
+      } else if (msg.type === 'clear-effect' && this.ready) {
+        this.wasm.dsp_clear_effect(msg.effectId);
       } else if (msg.type === 'kill-wet' && this.ready) {
         this.wasm.dsp_panic_kill_wet();
       } else if (msg.type === 'probe-latency' && this.ready) {
@@ -110,6 +112,13 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       case 'delayToneHz': this.wasm.dsp_delay_set_tone_hz(value); break;
       case 'delayBlend': this.wasm.dsp_delay_set_blend(value); break;
       case 'delayTrails': this.wasm.dsp_delay_set_trails(value ? 1 : 0); break;
+      case 'tapeHeadMode': this.wasm.dsp_tape_set_head_mode(value); break;
+      case 'tapeTimeMs': this.wasm.dsp_tape_set_time_ms(value); break;
+      case 'tapeRepeats': this.wasm.dsp_tape_set_repeats(value); break;
+      case 'tapeWowFlutter': this.wasm.dsp_tape_set_wow_flutter(value); break;
+      case 'tapeAge': this.wasm.dsp_tape_set_tape_age(value); break;
+      case 'tapeBlend': this.wasm.dsp_tape_set_blend(value); break;
+      case 'tapeTrails': this.wasm.dsp_tape_set_trails(value ? 1 : 0); break;
     }
   }
 

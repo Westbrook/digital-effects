@@ -1,4 +1,4 @@
-import { ChainOrder9, EffectIdNum, RigPreset } from './presets';
+import { ChainOrder10, EffectIdNum, RigPreset } from './presets';
 
 export interface MeterSnapshot {
   inputPeak: number;
@@ -308,12 +308,16 @@ export class DspEngineClient {
     this.worklet?.port.postMessage({ type: 'param', name, value });
   }
 
-  setChainOrder(order: ChainOrder9): void {
+  setChainOrder(order: ChainOrder10): void {
     this.worklet?.port.postMessage({ type: 'chain-order', order });
   }
 
   setEffectBypass(effectId: EffectIdNum, bypassed: boolean): void {
     this.worklet?.port.postMessage({ type: 'effect-bypass', effectId, bypassed });
+  }
+
+  clearEffect(effectId: EffectIdNum): void {
+    this.worklet?.port.postMessage({ type: 'clear-effect', effectId });
   }
 
   panicKillWet(): void {
@@ -365,6 +369,15 @@ export class DspEngineClient {
     this.setParam('delayToneHz', preset.delay.toneHz);
     this.setParam('delayBlend', preset.delay.blend);
     this.setParam('delayTrails', preset.delay.trails);
+
+    this.setEffectBypass(9, preset.tapeDelay.bypassed);
+    this.setParam('tapeHeadMode', preset.tapeDelay.headMode);
+    this.setParam('tapeTimeMs', preset.tapeDelay.timeMs);
+    this.setParam('tapeRepeats', preset.tapeDelay.repeats);
+    this.setParam('tapeWowFlutter', preset.tapeDelay.wowFlutter);
+    this.setParam('tapeAge', preset.tapeDelay.tapeAge);
+    this.setParam('tapeBlend', preset.tapeDelay.blend);
+    this.setParam('tapeTrails', preset.tapeDelay.trails);
 
     this.setEffectBypass(3, preset.granular.bypassed);
     this.setParam('granularMode', preset.granular.mode);

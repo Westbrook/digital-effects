@@ -151,6 +151,7 @@ fn main() {
         (EffectId::RingMod, "Ring Mod"),
         (EffectId::Modulation, "Modulation"),
         (EffectId::Delay, "Delay"),
+        (EffectId::TapeDelay, "Tape Delay"),
         (EffectId::Granular, "Granular Freeze"),
         (EffectId::Reverb, "Reverb"),
     ];
@@ -167,15 +168,15 @@ fn main() {
         assert!(us < REALTIME_BUDGET_US, "{} exceeded real-time deadline!", label);
     }
 
-    // Full 9-effect chain benchmark
+    // Full 10-effect chain benchmark
     let mut full_engine = DspEngine::new(sr as f32);
     full_engine.set_gate_enabled(false);
     for i in 0..NUM_EFFECTS {
         full_engine.set_effect_bypass(i as u8, false);
     }
-    let (us, peak, rms) = bench_effect("Full 9-Effect Chain", &mut full_engine, &samples);
+    let (us, peak, rms) = bench_effect("Full 10-Effect Chain", &mut full_engine, &samples);
     println!("{:-<22}-+-{:-<12}-+-{:-<9}-+-{:-<9}", "", "", "", "");
-    println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", "Full 9-Effect Chain", us, peak, rms);
+    println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", "Full 10-Effect Chain", us, peak, rms);
     assert!(us < REALTIME_BUDGET_US, "Full chain exceeded real-time deadline!");
 
     if args.len() > 2 {

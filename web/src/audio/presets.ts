@@ -1,4 +1,4 @@
-export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export const GRANULAR_MODES = [
   'Delay + Density',
@@ -14,6 +14,7 @@ export const GRANULAR_MODES = [
 export const EQ_VOICINGS = ['Flat', 'Warm Horn', 'Presence', 'Sub-Scoop'] as const;
 export const DRIVE_MODES = ['Warm OD', 'Brass Fuzz', 'Square Synth'] as const;
 export const MOD_MODES = ['Chorus', 'Flanger', 'Phaser', 'Tremolo'] as const;
+export const TAPE_HEAD_MODES = ['Fixed', 'Multi-Head', 'Sound-on-Sound'] as const;
 
 export interface MacroTarget {
   param:
@@ -31,7 +32,12 @@ export interface MacroTarget {
     | 'driveAmount'
     | 'modRateHz'
     | 'delayTimeMs'
-    | 'delayFeedback';
+    | 'delayFeedback'
+    | 'tapeTimeMs'
+    | 'tapeRepeats'
+    | 'tapeWowFlutter'
+    | 'tapeAge'
+    | 'tapeBlend';
   label: string;
   min: number;
   max: number;
@@ -51,11 +57,17 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'modRateHz', label: 'Modulation Rate (Hz)', min: 0.1, max: 8.0 },
   { param: 'delayTimeMs', label: 'Delay Time (ms)', min: 40, max: 1500 },
   { param: 'delayFeedback', label: 'Delay Feedback', min: 0, max: 0.92 },
+  { param: 'tapeTimeMs', label: 'Tape Delay Time (ms)', min: 60, max: 1500 },
+  { param: 'tapeRepeats', label: 'Tape Repeats', min: 0, max: 0.95 },
+  { param: 'tapeWowFlutter', label: 'Tape Wow & Flutter', min: 0, max: 1 },
+  { param: 'tapeAge', label: 'Tape Age', min: 0, max: 1 },
+  { param: 'tapeBlend', label: 'Tape Blend', min: 0, max: 1 },
   { param: 'reverbDecay', label: 'Reverb Decay', min: 0.1, max: 0.96 },
   { param: 'reverbBlend', label: 'Reverb Blend', min: 0, max: 0.9 },
 ];
 
-export type ChainOrder9 = [
+export type ChainOrder10 = [
+  EffectIdNum,
   EffectIdNum,
   EffectIdNum,
   EffectIdNum,
@@ -67,13 +79,13 @@ export type ChainOrder9 = [
   EffectIdNum,
 ];
 
-export const DEFAULT_CHAIN_ORDER: ChainOrder9 = [4, 5, 0, 6, 1, 7, 8, 3, 2];
+export const DEFAULT_CHAIN_ORDER: ChainOrder10 = [4, 5, 0, 6, 1, 7, 8, 9, 3, 2];
 
 export interface RigPreset {
   id: string;
   name: string;
   tag: string;
-  chainOrder: ChainOrder9;
+  chainOrder: ChainOrder10;
   compressor: { bypassed: boolean; sustain: number; attackMs: number; levelDb: number; blend: number };
   toneEq: { bypassed: boolean; lowDb: number; midDb: number; highDb: number; voicing: number };
   pitch: { bypassed: boolean; semitones: number; blend: number; toneHz: number };
@@ -81,6 +93,16 @@ export interface RigPreset {
   ring: { bypassed: boolean; freqHz: number; waveform: 0 | 1; envMod: number; blend: number };
   modulation: { bypassed: boolean; mode: number; rateHz: number; depth: number; feedback: number; blend: number };
   delay: { bypassed: boolean; timeMs: number; feedback: number; toneHz: number; blend: number; trails: boolean };
+  tapeDelay: {
+    bypassed: boolean;
+    headMode: number;
+    timeMs: number;
+    repeats: number;
+    wowFlutter: number;
+    tapeAge: number;
+    blend: number;
+    trails: boolean;
+  };
   granular: {
     bypassed: boolean;
     mode: number;
@@ -113,6 +135,16 @@ const baseBlocks = () => ({
   ring: { bypassed: true, freqHz: 110, waveform: 0 as 0 | 1, envMod: 0.25, blend: 0.45 },
   modulation: { bypassed: true, mode: 0, rateHz: 1.2, depth: 0.55, feedback: 0.25, blend: 0.45 },
   delay: { bypassed: true, timeMs: 360, feedback: 0.42, toneHz: 4200, blend: 0.35, trails: true },
+  tapeDelay: {
+    bypassed: true,
+    headMode: 1,
+    timeMs: 380,
+    repeats: 0.48,
+    wowFlutter: 0.35,
+    tapeAge: 0.4,
+    blend: 0.42,
+    trails: true,
+  },
   granular: {
     bypassed: true,
     mode: 0,
@@ -218,6 +250,27 @@ export const DEFAULT_PRESETS: RigPreset[] = [
   },
   {
     ...baseBlocks(),
+    id: 'el-cap-tape',
+    name: 'El Cap Tape',
+    tag: 'Tape Delay',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    toneEq: { bypassed: false, lowDb: 0.5, midDb: 0.5, highDb: 1.5, voicing: 1 },
+    tapeDelay: {
+      bypassed: false,
+      headMode: 1,
+      timeMs: 410,
+      repeats: 0.52,
+      wowFlutter: 0.42,
+      tapeAge: 0.48,
+      blend: 0.45,
+      trails: true,
+    },
+    reverb: { bypassed: false, decay: 0.58, damping: 0.45, preDelayMs: 22, modDepth: 0.25, blend: 0.28, trails: true },
+    macroX: 'tapeTimeMs',
+    macroY: 'tapeRepeats',
+  },
+  {
+    ...baseBlocks(),
     id: 'dry-ref',
     name: 'Dry Reference',
     tag: 'Bypassed',
@@ -225,14 +278,11 @@ export const DEFAULT_PRESETS: RigPreset[] = [
     compressor: { bypassed: true, sustain: 0.4, attackMs: 14, levelDb: 0, blend: 0.7 },
     reverb: { bypassed: true, decay: 0.5, damping: 0.4, preDelayMs: 18, modDepth: 0.2, blend: 0.25, trails: false },
     macroX: 'reverbBlend',
-    macroY: 'delayBlend' as unknown as MacroTarget['param'],
+    macroY: 'granularBlend',
   },
 ];
 
-// Ensure Dry Reference macroY is valid
-DEFAULT_PRESETS[5].macroY = 'granularBlend';
-
-const STORAGE_KEY = 'trombone-dsp-presets-v3';
+const STORAGE_KEY = 'trombone-dsp-presets-v4';
 
 export function loadPresets(): RigPreset[] {
   try {
