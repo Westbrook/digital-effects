@@ -42,12 +42,12 @@ export class DspEngineClient {
   private activeSource: InputSourceMode = 'mic';
   private isPlayingTest = false;
 
-  async start(): Promise<void> {
+  async start(connectMic = true): Promise<InputSourceMode> {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
       }
-      return;
+      return this.activeSource;
     }
 
     this.onStatus?.('Initializing AudioContext & WASM DSP...');
@@ -94,8 +94,55 @@ export class DspEngineClient {
     this.setParam('panicMute', false);
     this.setParam('outputGainDb', -60);
 
-    await this.enableMic();
+    if (connectMic) {
+      try {
+        await this.enableMic();
+      } catch {
+        this.activeSource = 'synth';
+        this.startSynthLoop();
+        this.onStatus?.('Mic unavailable — running Brass Synth Loop');
+      }
+    } else {
+      this.activeSource = 'file';
+    }
+
     this.emitDiagnostics();
+    return this.activeSource;
+  }
+
+  async stop(): Promise<void> {
+    this.stopTestAudio();
+
+    if (this.micSource) {
+      this.micSource.disconnect();
+      this.micSource = null;
+    }
+
+    if (this.micStream) {
+      this.micStream.getTracks().forEach((track) => track.stop());
+      this.micStream = null;
+    }
+
+    if (this.worklet) {
+      this.worklet.port.onmessage = null;
+      this.worklet.disconnect();
+      this.worklet = null;
+    }
+
+    if (this.ctx) {
+      await this.ctx.close();
+      this.ctx = null;
+    }
+
+    this.onMeters?.({
+      inputPeak: 0,
+      outputPeak: 0,
+      inputRms: 0,
+      outputRms: 0,
+      clipped: false,
+      gateOpen: false,
+    });
+    this.onStatus?.('Engine Stopped');
   }
 
   async enableMic(): Promise<void> {
@@ -149,7 +196,7 @@ export class DspEngineClient {
 
   async loadAudioFile(file: File): Promise<string> {
     if (!this.ctx) {
-      await this.start();
+      await this.start(false);
     }
     const buf = await file.arrayBuffer();
     this.fileBuffer = await this.ctx!.decodeAudioData(buf);

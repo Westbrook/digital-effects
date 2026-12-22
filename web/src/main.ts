@@ -838,7 +838,7 @@ document.getElementById('xy-select-y')!.addEventListener('change', (e) => {
 // Engine & Global Controls
 engine.onStatus = (msg) => {
   statusPill.textContent = msg;
-  statusPill.classList.add('ready');
+  statusPill.classList.toggle('ready', msg !== 'Engine Stopped' && !msg.startsWith('Error:'));
 };
 
 engine.onMeters = (m: MeterSnapshot) => {
@@ -871,22 +871,44 @@ engine.onLatencyResult = (res) => {
     : 'No pulse detected';
 };
 
-btnStart.addEventListener('click', async () => {
-  try {
-    await engine.start();
-    engineRunning = true;
+function syncEngineRunningUi(running: boolean, activeMode: InputSourceMode = 'mic'): void {
+  engineRunning = running;
+  btnStart.textContent = running ? 'Stop Audio Engine' : 'Start Audio Engine';
+  btnStart.classList.toggle('primary', !running);
+  btnStart.classList.toggle('danger', running);
+  [btnBypassAll, btnKillWet, btnPanicMute, btnLoopback, srcMic, srcSynth].forEach((b) => {
+    b.disabled = !running;
+  });
+  if (running) {
     engine.applyPreset(activeRig);
     engine.setParam('inputTrimDb', conditioning.inputTrimDb);
     engine.setParam('hpfHz', conditioning.hpfHz);
     engine.setParam('gateThresholdDb', conditioning.gateThresholdDb);
     engine.setParam('outputGainDb', conditioning.outputGainDb);
-    btnStart.textContent = 'Running';
-    btnStart.disabled = true;
-    [btnBypassAll, btnKillWet, btnPanicMute, btnLoopback, srcMic, srcSynth].forEach((b) => {
-      b.disabled = false;
-    });
+    srcMic.classList.toggle('active', activeMode === 'mic');
+    srcSynth.classList.toggle('active', activeMode === 'synth');
+  } else {
+    isBypassAll = false;
+    isPanicMute = false;
+    btnBypassAll.classList.remove('active');
+    btnPanicMute.classList.remove('active');
+    btnPanicMute.textContent = 'Panic Mute';
+  }
+}
+
+btnStart.addEventListener('click', async () => {
+  if (engineRunning) {
+    await engine.stop();
+    syncEngineRunningUi(false);
+    return;
+  }
+
+  try {
+    const mode = await engine.start(true);
+    syncEngineRunningUi(true, mode);
   } catch (err) {
     statusPill.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    statusPill.classList.remove('ready');
   }
 });
 
@@ -930,7 +952,11 @@ srcSynth.addEventListener('click', () => void selectSource('synth'));
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
+  const wasRunning = engineRunning;
   const label = await engine.loadAudioFile(file);
+  if (!wasRunning) {
+    syncEngineRunningUi(true, 'file');
+  }
   fileLabelText.textContent = `Looping: ${label}`;
   await selectSource('file');
 });
