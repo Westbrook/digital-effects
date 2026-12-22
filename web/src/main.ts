@@ -108,7 +108,13 @@ app.innerHTML = `
       <div class="card" style="margin-top: 14px;">
         <h2>Performance Macro X/Y Pad</h2>
         <div class="xy-layout">
-          <div id="xy-pad" class="xy-pad">
+          <div
+            id="xy-pad"
+            class="xy-pad"
+            tabindex="0"
+            role="application"
+            aria-label="Performance Macro X/Y Pad. Drag or use arrow keys to sweep."
+          >
             <div class="xy-grid-line-h"></div>
             <div class="xy-grid-line-v"></div>
             <div id="xy-puck" class="xy-puck" style="left: 50%; top: 50%;"></div>
@@ -378,15 +384,7 @@ function toggleEffectBypass(id: EffectIdNum): void {
   renderEditor();
 }
 
-function renderXyControls(): void {
-  const selX = document.getElementById('xy-select-x') as HTMLSelectElement;
-  const selY = document.getElementById('xy-select-y') as HTMLSelectElement;
-  const optionsHtml = MACRO_TARGETS.map((t) => `<option value="${t.param}">${t.label}</option>`).join('');
-  selX.innerHTML = optionsHtml;
-  selY.innerHTML = optionsHtml;
-  selX.value = activeRig.macroX;
-  selY.value = activeRig.macroY;
-
+function updateXyPuckAndReadout(): void {
   const tx = MACRO_TARGETS.find((t) => t.param === activeRig.macroX)!;
   const ty = MACRO_TARGETS.find((t) => t.param === activeRig.macroY)!;
   const vx = getMacroValue(tx.param);
@@ -399,6 +397,17 @@ function renderXyControls(): void {
   puck.style.top = `${(1 - normY) * 100}%`;
   document.getElementById('xy-readout')!.textContent =
     `X: ${vx.toFixed(2)} | Y: ${vy.toFixed(2)}`;
+}
+
+function renderXyControls(): void {
+  const selX = document.getElementById('xy-select-x') as HTMLSelectElement;
+  const selY = document.getElementById('xy-select-y') as HTMLSelectElement;
+  const optionsHtml = MACRO_TARGETS.map((t) => `<option value="${t.param}">${t.label}</option>`).join('');
+  selX.innerHTML = optionsHtml;
+  selY.innerHTML = optionsHtml;
+  selX.value = activeRig.macroX;
+  selY.value = activeRig.macroY;
+  updateXyPuckAndReadout();
 }
 
 function renderChain(): void {
@@ -790,40 +799,57 @@ document.getElementById('btn-save-preset')!.addEventListener('click', () => {
   }, 1100);
 });
 
-// XY Pad Pointer Handling
+// XY Pad Pointer & Keyboard Handling
 const xyPad = document.getElementById('xy-pad') as HTMLDivElement;
-let xyDragging = false;
 
-function handleXyPointer(clientX: number, clientY: number): void {
-  const rect = xyPad.getBoundingClientRect();
-  const normX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  const normY = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+function applyXyNormalized(normX: number, normY: number): void {
+  const nx = Math.max(0, Math.min(1, normX));
+  const ny = Math.max(0, Math.min(1, normY));
   const tx = MACRO_TARGETS.find((t) => t.param === activeRig.macroX)!;
   const ty = MACRO_TARGETS.find((t) => t.param === activeRig.macroY)!;
 
-  const valX = tx.min + normX * (tx.max - tx.min);
-  const valY = ty.min + normY * (ty.max - ty.min);
+  setMacroValue(tx.param, tx.min + nx * (tx.max - tx.min));
+  setMacroValue(ty.param, ty.min + ny * (ty.max - ty.min));
+  updateXyPuckAndReadout();
+}
 
-  setMacroValue(tx.param, valX);
-  setMacroValue(ty.param, valY);
-  renderXyControls();
-  renderStomps();
-  if (activeTab === 'chain') renderEditor();
+function handleXyPointer(clientX: number, clientY: number): void {
+  const rect = xyPad.getBoundingClientRect();
+  applyXyNormalized((clientX - rect.left) / rect.width, 1 - (clientY - rect.top) / rect.height);
 }
 
 xyPad.addEventListener('pointerdown', (e) => {
-  xyDragging = true;
+  if (e.button !== 0) return;
   xyPad.setPointerCapture(e.pointerId);
   handleXyPointer(e.clientX, e.clientY);
 });
+
 xyPad.addEventListener('pointermove', (e) => {
-  if (xyDragging) handleXyPointer(e.clientX, e.clientY);
+  if (!xyPad.hasPointerCapture(e.pointerId)) return;
+  handleXyPointer(e.clientX, e.clientY);
 });
-xyPad.addEventListener('pointerup', () => {
-  xyDragging = false;
+
+xyPad.addEventListener('lostpointercapture', () => {
+  renderStomps();
+  if (activeTab === 'chain') renderEditor();
 });
-xyPad.addEventListener('pointercancel', () => {
-  xyDragging = false;
+
+xyPad.addEventListener('keydown', (e) => {
+  const step = e.shiftKey ? 0.1 : 0.04;
+  const tx = MACRO_TARGETS.find((t) => t.param === activeRig.macroX)!;
+  const ty = MACRO_TARGETS.find((t) => t.param === activeRig.macroY)!;
+  let normX = (getMacroValue(tx.param) - tx.min) / (tx.max - tx.min);
+  let normY = (getMacroValue(ty.param) - ty.min) / (ty.max - ty.min);
+
+  if (e.key === 'ArrowLeft') normX -= step;
+  else if (e.key === 'ArrowRight') normX += step;
+  else if (e.key === 'ArrowUp') normY += step;
+  else if (e.key === 'ArrowDown') normY -= step;
+  else return;
+
+  e.preventDefault();
+  applyXyNormalized(normX, normY);
+  renderStomps();
 });
 
 document.getElementById('xy-select-x')!.addEventListener('change', (e) => {
