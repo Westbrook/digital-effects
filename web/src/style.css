@@ -15,11 +15,17 @@
   --red-dim: rgba(239, 68, 68, 0.18);
   --blue: #38bdf8;
   --blue-dim: rgba(56, 189, 248, 0.16);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
 }
 
 body {
@@ -136,9 +142,11 @@ body {
 
 .meter-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   background: linear-gradient(90deg, #22c55e 0%, #eab308 72%, #ef4444 95%);
-  transition: width 45ms linear;
+  transition: transform 45ms linear;
 }
 
 .meter-db {
@@ -189,11 +197,23 @@ select {
   cursor: pointer;
   touch-action: manipulation;
   padding: 10px 14px;
-  transition: transform 0.06s ease, background 0.15s ease, border-color 0.15s ease;
+  transition: transform 120ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  button:not(:disabled):hover,
+  select:not(:disabled):hover {
+    border-color: #3f4c66;
+  }
 }
 
 button:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
+}
+
+:is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 button.primary {
@@ -564,4 +584,29 @@ input[type='range'] {
 
 .hidden {
   display: none !important;
+}
+
+#btn-save-preset {
+  min-inline-size: 148px;
+}
+
+#btn-panic-mute {
+  min-inline-size: 118px;
+}
+
+#btn-freeze-pad {
+  min-inline-size: 152px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  button:active {
+    transform: none;
+  }
 }

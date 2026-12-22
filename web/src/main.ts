@@ -43,6 +43,7 @@ let activeTab: 'perform' | 'chain' | 'io' = 'perform';
 let engineRunning = false;
 let isBypassAll = false;
 let isPanicMute = false;
+let showAllStomps = false;
 let lastTapTime = 0;
 
 const conditioning = {
@@ -62,12 +63,12 @@ app.innerHTML = `
       </div>
       <div class="topbar-actions">
         <span id="status-pill" class="status-pill">Engine Stopped</span>
-        <button id="btn-start" class="primary small">Start Audio Engine</button>
+        <button id="btn-start" class="primary small">Start Engine</button>
       </div>
     </header>
 
     <div class="safety-banner" id="safety-banner">
-      <strong>Wired Headphones Recommended:</strong> Output monitor boots at <strong>-60 dB (muted)</strong>. Start the engine, then raise Output Monitor Level in <strong>I/O &amp; Latency</strong>.
+      <strong>Wired Headphones Recommended:</strong> Output monitor boots at <strong>-60 dB (muted)</strong>. Start the engine, then raise Output Monitor Level in <strong>I/O &amp; Remote</strong>.
     </div>
 
     <div class="global-strip">
@@ -111,7 +112,10 @@ app.innerHTML = `
       <div class="card" style="margin-top: 14px;">
         <div class="card-header">
           <h2>Live Effect Stomps</h2>
-          <button id="btn-freeze-pad" class="small">Freeze Buffer: OFF</button>
+          <div class="chip-row">
+            <button id="btn-toggle-stomps" class="small">Show All 9</button>
+            <button id="btn-freeze-pad" class="small">Freeze Buffer: OFF</button>
+          </div>
         </div>
         <div id="stomp-grid" class="stomp-grid"></div>
       </div>
@@ -376,9 +380,19 @@ function effectSummary(id: EffectIdNum): string {
   }
 }
 
+const CORE_STOMPS = new Set<EffectIdNum>([0, 1, 3, 2]);
+
 function renderStomps(): void {
   const grid = document.getElementById('stomp-grid')!;
-  grid.innerHTML = activeRig.chainOrder
+  const toggleBtn = document.getElementById('btn-toggle-stomps') as HTMLButtonElement;
+  toggleBtn.textContent = showAllStomps ? 'Core & Active' : 'Show All 9';
+  toggleBtn.classList.toggle('active', showAllStomps);
+
+  const visibleIds = showAllStomps
+    ? activeRig.chainOrder
+    : activeRig.chainOrder.filter((id) => !isEffectBypassed(id) || CORE_STOMPS.has(id));
+
+  grid.innerHTML = visibleIds
     .map((id) => {
       const bypassed = isEffectBypassed(id);
       return `
@@ -700,6 +714,11 @@ function renderAll(): void {
   renderEditor();
 }
 
+document.getElementById('btn-toggle-stomps')!.addEventListener('click', () => {
+  showAllStomps = !showAllStomps;
+  renderStomps();
+});
+
 document.getElementById('btn-freeze-pad')!.addEventListener('click', () => {
   activeRig.granular.freeze = !activeRig.granular.freeze;
   engine.setParam('granularFreeze', activeRig.granular.freeze);
@@ -828,8 +847,8 @@ engine.onStatus = (msg) => {
 };
 
 engine.onMeters = (m: MeterSnapshot) => {
-  (document.getElementById('in-meter') as HTMLDivElement).style.width = `${linToPct(m.inputPeak)}%`;
-  (document.getElementById('out-meter') as HTMLDivElement).style.width = `${linToPct(m.outputPeak)}%`;
+  (document.getElementById('in-meter') as HTMLDivElement).style.transform = `scaleX(${linToPct(m.inputPeak) / 100})`;
+  (document.getElementById('out-meter') as HTMLDivElement).style.transform = `scaleX(${linToPct(m.outputPeak) / 100})`;
   document.getElementById('in-db')!.textContent = linToDbText(m.inputPeak);
   document.getElementById('out-db')!.textContent = linToDbText(m.outputPeak);
   document.getElementById('led-gate')!.classList.toggle('on', m.gateOpen);
@@ -857,9 +876,10 @@ engine.onLatencyResult = (res) => {
 
 function syncEngineRunningUi(running: boolean, activeMode: InputSourceMode = 'mic'): void {
   engineRunning = running;
-  btnStart.textContent = running ? 'Stop Audio Engine' : 'Start Audio Engine';
+  btnStart.textContent = running ? 'Stop Engine' : 'Start Engine';
   btnStart.classList.toggle('primary', !running);
   btnStart.classList.toggle('danger', running);
+  document.getElementById('safety-banner')!.classList.toggle('hidden', running);
   [btnBypassAll, btnKillWet, btnPanicMute, btnLoopback, srcMic, srcSynth].forEach((b) => {
     b.disabled = !running;
   });

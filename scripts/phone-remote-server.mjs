@@ -108,7 +108,7 @@ const PHONE_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Trombone DSP — Phone Remote</title>
   <style>
     :root { color-scheme: dark; --bg: #0b0d12; --s: #141821; --s2: #1c222e; --b: #2a3345; --t: #f1f5f9; --m: #94a3b8; --a: #f59e0b; --g: #22c55e; --r: #ef4444; --c: #22d3ee; }
