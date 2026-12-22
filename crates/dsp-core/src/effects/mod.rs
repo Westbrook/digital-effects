@@ -6,6 +6,7 @@ pub mod modulation;
 pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
+pub mod spatial_h9;
 pub mod tape_delay;
 pub mod tone_eq;
 
@@ -22,6 +23,7 @@ pub enum EffectId {
     Modulation = 7,
     Delay = 8,
     TapeDelay = 9,
+    SpatialH9 = 10,
 }
 
 impl EffectId {
@@ -37,6 +39,7 @@ impl EffectId {
             7 => Some(Self::Modulation),
             8 => Some(Self::Delay),
             9 => Some(Self::TapeDelay),
+            10 => Some(Self::SpatialH9),
             _ => None,
         }
     }

@@ -6,11 +6,12 @@ import {
   InputSourceMode,
 } from './audio/engine-client';
 import {
-  ChainOrder10,
+  ChainOrder11,
   DRIVE_MODES,
   EQ_VOICINGS,
   EffectIdNum,
   GRANULAR_MODES,
+  H9_MODES,
   MACRO_TARGETS,
   MOD_MODES,
   MacroTarget,
@@ -32,6 +33,7 @@ const EFFECT_NAMES: Record<EffectIdNum, string> = {
   7: 'Modulation',
   8: 'Delay',
   9: 'Tape Delay',
+  10: 'Spatial H9',
 };
 
 const engine = new DspEngineClient();
@@ -121,7 +123,7 @@ app.innerHTML = `
         <div class="card">
           <div class="card-header">
             <h2>Effects Rack</h2>
-            <button id="btn-show-all-rack" class="small">Show All 10</button>
+            <button id="btn-show-all-rack" class="small">Show All 11</button>
           </div>
           <div id="active-rack" class="active-rack"></div>
         </div>
@@ -270,6 +272,7 @@ function isEffectBypassed(id: EffectIdNum): boolean {
     case 7: return activeRig.modulation.bypassed;
     case 8: return activeRig.delay.bypassed;
     case 9: return activeRig.tapeDelay.bypassed;
+    case 10: return activeRig.spatialH9.bypassed;
   }
 }
 
@@ -285,6 +288,7 @@ function setEffectBypassFlag(id: EffectIdNum, val: boolean): void {
     case 7: activeRig.modulation.bypassed = val; break;
     case 8: activeRig.delay.bypassed = val; break;
     case 9: activeRig.tapeDelay.bypassed = val; break;
+    case 10: activeRig.spatialH9.bypassed = val; break;
   }
 }
 
@@ -326,6 +330,11 @@ function getMacroValue(param: MacroTarget['param']): number {
     case 'tapeWowFlutter': return activeRig.tapeDelay.wowFlutter;
     case 'tapeAge': return activeRig.tapeDelay.tapeAge;
     case 'tapeBlend': return activeRig.tapeDelay.blend;
+    case 'h9Size': return activeRig.spatialH9.size;
+    case 'h9Decay': return activeRig.spatialH9.decay;
+    case 'h9PitchAmount': return activeRig.spatialH9.pitchAmount;
+    case 'h9ModDepth': return activeRig.spatialH9.modDepth;
+    case 'h9Blend': return activeRig.spatialH9.blend;
   }
 }
 
@@ -351,6 +360,11 @@ function setMacroValue(param: MacroTarget['param'], value: number): void {
     case 'tapeWowFlutter': activeRig.tapeDelay.wowFlutter = value; break;
     case 'tapeAge': activeRig.tapeDelay.tapeAge = value; break;
     case 'tapeBlend': activeRig.tapeDelay.blend = value; break;
+    case 'h9Size': activeRig.spatialH9.size = value; break;
+    case 'h9Decay': activeRig.spatialH9.decay = value; break;
+    case 'h9PitchAmount': activeRig.spatialH9.pitchAmount = value; break;
+    case 'h9ModDepth': activeRig.spatialH9.modDepth = value; break;
+    case 'h9Blend': activeRig.spatialH9.blend = value; break;
   }
   engine.setParam(param, value);
 }
@@ -392,7 +406,7 @@ function renderActiveRack(): void {
   const dock = document.getElementById('bypass-dock')!;
   const rack = document.getElementById('active-rack')!;
   const showAllBtn = document.getElementById('btn-show-all-rack') as HTMLButtonElement;
-  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 10';
+  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 11';
   showAllBtn.classList.toggle('active', showAllInRack);
 
   const bypassedIds = activeRig.chainOrder.filter((id) => isEffectBypassed(id));
@@ -417,7 +431,7 @@ function renderActiveRack(): void {
 
   dock.innerHTML =
     dockPills.length === 0
-      ? `<span class="subtitle">${showAllInRack ? 'All 10 effects shown in rack below.' : 'All 10 effects expanded in rack below.'}</span>`
+      ? `<span class="subtitle">${showAllInRack ? 'All 11 effects shown in rack below.' : 'All 11 effects expanded in rack below.'}</span>`
       : dockPills.join('');
 
   dock.querySelectorAll<HTMLButtonElement>('[data-expand]').forEach((btn) => {
@@ -437,7 +451,7 @@ function renderActiveRack(): void {
 
   if (!showAllInRack && activeIds.length === 0) {
     rack.innerHTML =
-      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 10" to view the full pedalboard.</div>';
+      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 11" to view the full pedalboard.</div>';
     return;
   }
 
@@ -562,7 +576,7 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveLeft);
       if (idx > 0) {
-        const order = [...activeRig.chainOrder] as ChainOrder10;
+        const order = [...activeRig.chainOrder] as ChainOrder11;
         [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -577,7 +591,7 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveRight);
       if (idx < maxIdx) {
-        const order = [...activeRig.chainOrder] as ChainOrder10;
+        const order = [...activeRig.chainOrder] as ChainOrder11;
         [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -701,7 +715,7 @@ function renderEffectControlsHtml(id: EffectIdNum, p: string): string {
       <div class="control-group"><div class="control-header"><span>Analog Tone</span><span id="${p}dtone-v" class="control-val">${Math.round(activeRig.delay.toneHz)} Hz</span></div><input id="${p}dtone" type="range" min="1000" max="12000" step="100" value="${activeRig.delay.toneHz}" /></div>
       <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="${p}dbl-v" class="control-val">${Math.round(activeRig.delay.blend * 100)}%</span></div><input id="${p}dbl" type="range" min="0" max="1" step="0.01" value="${activeRig.delay.blend}" /></div>
     `;
-  } else {
+  } else if (id === 9) {
     const chips = TAPE_HEAD_MODES.map((l, i) => `<button class="small ${activeRig.tapeDelay.headMode === i ? 'active' : ''}" data-${p}tmode="${i}">${l}</button>`).join('');
     return `
       <div class="chip-row">${chips}</div>
@@ -714,6 +728,21 @@ function renderEffectControlsHtml(id: EffectIdNum, p: string): string {
       <div class="control-group"><div class="control-header"><span>Wow &amp; Flutter</span><span id="${p}twow-v" class="control-val">${Math.round(activeRig.tapeDelay.wowFlutter * 100)}%</span></div><input id="${p}twow" type="range" min="0" max="1" step="0.01" value="${activeRig.tapeDelay.wowFlutter}" /></div>
       <div class="control-group"><div class="control-header"><span>Tape Age</span><span id="${p}tage-v" class="control-val">${Math.round(activeRig.tapeDelay.tapeAge * 100)}%</span></div><input id="${p}tage" type="range" min="0" max="1" step="0.01" value="${activeRig.tapeDelay.tapeAge}" /></div>
       <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="${p}tblend-v" class="control-val">${Math.round(activeRig.tapeDelay.blend * 100)}%</span></div><input id="${p}tblend" type="range" min="0" max="1" step="0.01" value="${activeRig.tapeDelay.blend}" /></div>
+    `;
+  } else {
+    const chips = H9_MODES.map((l, i) => `<button class="small ${activeRig.spatialH9.mode === i ? 'active' : ''}" data-${p}h9mode="${i}">${l}</button>`).join('');
+    return `
+      <div class="chip-row">${chips}</div>
+      <div class="chip-row">
+        <button class="small ${activeRig.spatialH9.trails ? 'active' : ''}" id="${p}h9-trails">Trails: ${activeRig.spatialH9.trails ? 'ON' : 'OFF'}</button>
+        <button class="small" id="${p}h9-clear">Clear</button>
+      </div>
+      <div class="control-group"><div class="control-header"><span>Space Size</span><span id="${p}h9sz-v" class="control-val">${Math.round(activeRig.spatialH9.size * 100)}%</span></div><input id="${p}h9sz" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.size}" /></div>
+      <div class="control-group"><div class="control-header"><span>Decay / Gravity</span><span id="${p}h9dec-v" class="control-val">${Math.round(activeRig.spatialH9.decay * 100)}%</span></div><input id="${p}h9dec" type="range" min="0.05" max="0.99" step="0.01" value="${activeRig.spatialH9.decay}" /></div>
+      <div class="control-group"><div class="control-header"><span>Shimmer / Pitch</span><span id="${p}h9pit-v" class="control-val">${Math.round(activeRig.spatialH9.pitchAmount * 100)}%</span></div><input id="${p}h9pit" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.pitchAmount}" /></div>
+      <div class="control-group"><div class="control-header"><span>Orbital Mod</span><span id="${p}h9mod-v" class="control-val">${Math.round(activeRig.spatialH9.modDepth * 100)}%</span></div><input id="${p}h9mod" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.modDepth}" /></div>
+      <div class="control-group"><div class="control-header"><span>Tone (LPF)</span><span id="${p}h9tone-v" class="control-val">${Math.round(activeRig.spatialH9.toneHz)} Hz</span></div><input id="${p}h9tone" type="range" min="1000" max="12000" step="100" value="${activeRig.spatialH9.toneHz}" /></div>
+      <div class="control-group"><div class="control-header"><span>Wet / Dry Blend</span><span id="${p}h9bl-v" class="control-val">${Math.round(activeRig.spatialH9.blend * 100)}%</span></div><input id="${p}h9bl" type="range" min="0" max="1" step="0.01" value="${activeRig.spatialH9.blend}" /></div>
     `;
   }
 }
@@ -804,7 +833,7 @@ function bindEffectControls(id: EffectIdNum, p: string, onAfterChange: () => voi
     bindRange(`${p}dfb`, `${p}dfb-v`, 'delayFeedback', (v) => (activeRig.delay.feedback = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}dtone`, `${p}dtone-v`, 'delayToneHz', (v) => (activeRig.delay.toneHz = v), (v) => `${Math.round(v)} Hz`, onAfterChange);
     bindRange(`${p}dbl`, `${p}dbl-v`, 'delayBlend', (v) => (activeRig.delay.blend = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
-  } else {
+  } else if (id === 9) {
     document.querySelectorAll<HTMLButtonElement>(`[data-${p}tmode]`).forEach((b) => {
       b.addEventListener('click', () => { activeRig.tapeDelay.headMode = Number(b.getAttribute(`data-${p}tmode`)); engine.setParam('tapeHeadMode', activeRig.tapeDelay.headMode); renderActiveRack(); renderEditor(); });
     });
@@ -815,6 +844,18 @@ function bindEffectControls(id: EffectIdNum, p: string, onAfterChange: () => voi
     bindRange(`${p}twow`, `${p}twow-v`, 'tapeWowFlutter', (v) => (activeRig.tapeDelay.wowFlutter = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}tage`, `${p}tage-v`, 'tapeAge', (v) => (activeRig.tapeDelay.tapeAge = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
     bindRange(`${p}tblend`, `${p}tblend-v`, 'tapeBlend', (v) => (activeRig.tapeDelay.blend = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+  } else {
+    document.querySelectorAll<HTMLButtonElement>(`[data-${p}h9mode]`).forEach((b) => {
+      b.addEventListener('click', () => { activeRig.spatialH9.mode = Number(b.getAttribute(`data-${p}h9mode`)); engine.setParam('h9Mode', activeRig.spatialH9.mode); renderActiveRack(); renderEditor(); });
+    });
+    document.getElementById(`${p}h9-trails`)!.addEventListener('click', () => { activeRig.spatialH9.trails = !activeRig.spatialH9.trails; engine.setParam('h9Trails', activeRig.spatialH9.trails); renderActiveRack(); renderEditor(); });
+    document.getElementById(`${p}h9-clear`)!.addEventListener('click', () => { engine.clearEffect(10); });
+    bindRange(`${p}h9sz`, `${p}h9sz-v`, 'h9Size', (v) => (activeRig.spatialH9.size = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+    bindRange(`${p}h9dec`, `${p}h9dec-v`, 'h9Decay', (v) => (activeRig.spatialH9.decay = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+    bindRange(`${p}h9pit`, `${p}h9pit-v`, 'h9PitchAmount', (v) => (activeRig.spatialH9.pitchAmount = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+    bindRange(`${p}h9mod`, `${p}h9mod-v`, 'h9ModDepth', (v) => (activeRig.spatialH9.modDepth = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
+    bindRange(`${p}h9tone`, `${p}h9tone-v`, 'h9ToneHz', (v) => (activeRig.spatialH9.toneHz = v), (v) => `${Math.round(v)} Hz`, onAfterChange);
+    bindRange(`${p}h9bl`, `${p}h9bl-v`, 'h9Blend', (v) => (activeRig.spatialH9.blend = v), (v) => `${Math.round(v * 100)}%`, onAfterChange);
   }
 }
 

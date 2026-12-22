@@ -1,4 +1,4 @@
-export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export const GRANULAR_MODES = [
   'Delay + Density',
@@ -15,6 +15,7 @@ export const EQ_VOICINGS = ['Flat', 'Warm Horn', 'Presence', 'Sub-Scoop'] as con
 export const DRIVE_MODES = ['Warm OD', 'Brass Fuzz', 'Square Synth'] as const;
 export const MOD_MODES = ['Chorus', 'Flanger', 'Phaser', 'Tremolo'] as const;
 export const TAPE_HEAD_MODES = ['Fixed', 'Multi-Head', 'Sound-on-Sound'] as const;
+export const H9_MODES = ['Shimmer', 'Blackhole', 'Dual Pitch Delay'] as const;
 
 export interface MacroTarget {
   param:
@@ -37,7 +38,12 @@ export interface MacroTarget {
     | 'tapeRepeats'
     | 'tapeWowFlutter'
     | 'tapeAge'
-    | 'tapeBlend';
+    | 'tapeBlend'
+    | 'h9Size'
+    | 'h9Decay'
+    | 'h9PitchAmount'
+    | 'h9ModDepth'
+    | 'h9Blend';
   label: string;
   min: number;
   max: number;
@@ -62,11 +68,17 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'tapeWowFlutter', label: 'Tape Wow & Flutter', min: 0, max: 1 },
   { param: 'tapeAge', label: 'Tape Age', min: 0, max: 1 },
   { param: 'tapeBlend', label: 'Tape Blend', min: 0, max: 1 },
+  { param: 'h9Size', label: 'H9 Space Size', min: 0, max: 1 },
+  { param: 'h9Decay', label: 'H9 Space Decay', min: 0.05, max: 0.99 },
+  { param: 'h9PitchAmount', label: 'H9 Shimmer / Pitch', min: 0, max: 1 },
+  { param: 'h9ModDepth', label: 'H9 Orbital Mod', min: 0, max: 1 },
+  { param: 'h9Blend', label: 'H9 Blend', min: 0, max: 1 },
   { param: 'reverbDecay', label: 'Reverb Decay', min: 0.1, max: 0.96 },
   { param: 'reverbBlend', label: 'Reverb Blend', min: 0, max: 0.9 },
 ];
 
-export type ChainOrder10 = [
+export type ChainOrder11 = [
+  EffectIdNum,
   EffectIdNum,
   EffectIdNum,
   EffectIdNum,
@@ -79,13 +91,13 @@ export type ChainOrder10 = [
   EffectIdNum,
 ];
 
-export const DEFAULT_CHAIN_ORDER: ChainOrder10 = [4, 5, 0, 6, 1, 7, 8, 9, 3, 2];
+export const DEFAULT_CHAIN_ORDER: ChainOrder11 = [4, 5, 0, 6, 1, 7, 8, 9, 3, 2, 10];
 
 export interface RigPreset {
   id: string;
   name: string;
   tag: string;
-  chainOrder: ChainOrder10;
+  chainOrder: ChainOrder11;
   compressor: { bypassed: boolean; sustain: number; attackMs: number; levelDb: number; blend: number };
   toneEq: { bypassed: boolean; lowDb: number; midDb: number; highDb: number; voicing: number };
   pitch: { bypassed: boolean; semitones: number; blend: number; toneHz: number };
@@ -123,6 +135,17 @@ export interface RigPreset {
     blend: number;
     trails: boolean;
   };
+  spatialH9: {
+    bypassed: boolean;
+    mode: number;
+    size: number;
+    decay: number;
+    pitchAmount: number;
+    modDepth: number;
+    toneHz: number;
+    blend: number;
+    trails: boolean;
+  };
   macroX: MacroTarget['param'];
   macroY: MacroTarget['param'];
 }
@@ -157,6 +180,17 @@ const baseBlocks = () => ({
     trails: true,
   },
   reverb: { bypassed: false, decay: 0.65, damping: 0.4, preDelayMs: 20, modDepth: 0.25, blend: 0.32, trails: true },
+  spatialH9: {
+    bypassed: true,
+    mode: 0,
+    size: 0.65,
+    decay: 0.78,
+    pitchAmount: 0.55,
+    modDepth: 0.45,
+    toneHz: 6800,
+    blend: 0.45,
+    trails: true,
+  },
 });
 
 export const DEFAULT_PRESETS: RigPreset[] = [
@@ -271,6 +305,27 @@ export const DEFAULT_PRESETS: RigPreset[] = [
   },
   {
     ...baseBlocks(),
+    id: 'h9-blackhole',
+    name: 'H9 Blackhole',
+    tag: 'Spatial H9',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    reverb: { bypassed: true, decay: 0.5, damping: 0.4, preDelayMs: 20, modDepth: 0.2, blend: 0.25, trails: true },
+    spatialH9: {
+      bypassed: false,
+      mode: 1,
+      size: 0.78,
+      decay: 0.88,
+      pitchAmount: 0.62,
+      modDepth: 0.55,
+      toneHz: 5600,
+      blend: 0.52,
+      trails: true,
+    },
+    macroX: 'h9Size',
+    macroY: 'h9Decay',
+  },
+  {
+    ...baseBlocks(),
     id: 'dry-ref',
     name: 'Dry Reference',
     tag: 'Bypassed',
@@ -282,7 +337,7 @@ export const DEFAULT_PRESETS: RigPreset[] = [
   },
 ];
 
-const STORAGE_KEY = 'trombone-dsp-presets-v4';
+const STORAGE_KEY = 'trombone-dsp-presets-v5';
 
 export function loadPresets(): RigPreset[] {
   try {

@@ -1,4 +1,4 @@
-import { ChainOrder10, EffectIdNum, RigPreset } from './presets';
+import { ChainOrder11, EffectIdNum, RigPreset } from './presets';
 
 export interface MeterSnapshot {
   inputPeak: number;
@@ -308,7 +308,7 @@ export class DspEngineClient {
     this.worklet?.port.postMessage({ type: 'param', name, value });
   }
 
-  setChainOrder(order: ChainOrder10): void {
+  setChainOrder(order: ChainOrder11): void {
     this.worklet?.port.postMessage({ type: 'chain-order', order });
   }
 
@@ -396,6 +396,16 @@ export class DspEngineClient {
     this.setParam('reverbModDepth', preset.reverb.modDepth);
     this.setParam('reverbBlend', preset.reverb.blend);
     this.setParam('reverbTrails', preset.reverb.trails);
+
+    this.setEffectBypass(10, preset.spatialH9.bypassed);
+    this.setParam('h9Mode', preset.spatialH9.mode);
+    this.setParam('h9Size', preset.spatialH9.size);
+    this.setParam('h9Decay', preset.spatialH9.decay);
+    this.setParam('h9PitchAmount', preset.spatialH9.pitchAmount);
+    this.setParam('h9ModDepth', preset.spatialH9.modDepth);
+    this.setParam('h9ToneHz', preset.spatialH9.toneHz);
+    this.setParam('h9Blend', preset.spatialH9.blend);
+    this.setParam('h9Trails', preset.spatialH9.trails);
   }
 
   triggerLoopbackProbe(): void {

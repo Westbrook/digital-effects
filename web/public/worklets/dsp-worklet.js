@@ -23,11 +23,12 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
-      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 10) {
-        this.wasm.dsp_set_chain_order_10(
+      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 11) {
+        this.wasm.dsp_set_chain_order_11(
           msg.order[0], msg.order[1], msg.order[2],
           msg.order[3], msg.order[4], msg.order[5],
-          msg.order[6], msg.order[7], msg.order[8], msg.order[9]
+          msg.order[6], msg.order[7], msg.order[8],
+          msg.order[9], msg.order[10]
         );
       } else if (msg.type === 'effect-bypass' && this.ready) {
         this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
@@ -119,6 +120,14 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       case 'tapeAge': this.wasm.dsp_tape_set_tape_age(value); break;
       case 'tapeBlend': this.wasm.dsp_tape_set_blend(value); break;
       case 'tapeTrails': this.wasm.dsp_tape_set_trails(value ? 1 : 0); break;
+      case 'h9Mode': this.wasm.dsp_h9_set_mode(value); break;
+      case 'h9Size': this.wasm.dsp_h9_set_size(value); break;
+      case 'h9Decay': this.wasm.dsp_h9_set_decay(value); break;
+      case 'h9PitchAmount': this.wasm.dsp_h9_set_pitch_amount(value); break;
+      case 'h9ModDepth': this.wasm.dsp_h9_set_mod_depth(value); break;
+      case 'h9ToneHz': this.wasm.dsp_h9_set_tone_hz(value); break;
+      case 'h9Blend': this.wasm.dsp_h9_set_blend(value); break;
+      case 'h9Trails': this.wasm.dsp_h9_set_trails(value ? 1 : 0); break;
     }
   }
 
