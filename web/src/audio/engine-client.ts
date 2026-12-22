@@ -1,3 +1,5 @@
+import { EffectIdNum, RigPreset } from './presets';
+
 export interface MeterSnapshot {
   inputPeak: number;
   outputPeak: number;
@@ -257,6 +259,41 @@ export class DspEngineClient {
 
   setParam(name: string, value: number | boolean): void {
     this.worklet?.port.postMessage({ type: 'param', name, value });
+  }
+
+  setChainOrder(order: [EffectIdNum, EffectIdNum, EffectIdNum]): void {
+    this.worklet?.port.postMessage({ type: 'chain-order', order });
+  }
+
+  setEffectBypass(effectId: EffectIdNum, bypassed: boolean): void {
+    this.worklet?.port.postMessage({ type: 'effect-bypass', effectId, bypassed });
+  }
+
+  panicKillWet(): void {
+    this.worklet?.port.postMessage({ type: 'kill-wet' });
+  }
+
+  applyPreset(preset: RigPreset): void {
+    this.setChainOrder(preset.chainOrder);
+
+    this.setEffectBypass(0, preset.pitch.bypassed);
+    this.setParam('pitchSemitones', preset.pitch.semitones);
+    this.setParam('pitchBlend', preset.pitch.blend);
+    this.setParam('pitchToneHz', preset.pitch.toneHz);
+
+    this.setEffectBypass(1, preset.ring.bypassed);
+    this.setParam('ringFreqHz', preset.ring.freqHz);
+    this.setParam('ringWaveform', preset.ring.waveform);
+    this.setParam('ringEnvMod', preset.ring.envMod);
+    this.setParam('ringBlend', preset.ring.blend);
+
+    this.setEffectBypass(2, preset.reverb.bypassed);
+    this.setParam('reverbDecay', preset.reverb.decay);
+    this.setParam('reverbDamping', preset.reverb.damping);
+    this.setParam('reverbPreDelayMs', preset.reverb.preDelayMs);
+    this.setParam('reverbModDepth', preset.reverb.modDepth);
+    this.setParam('reverbBlend', preset.reverb.blend);
+    this.setParam('reverbTrails', preset.reverb.trails);
   }
 
   triggerLoopbackProbe(): void {

@@ -12,7 +12,6 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
     this.probeActive = false;
     this.probeElapsedSamples = 0;
     this.probeTimeoutSamples = Math.floor(sampleRate * 0.6);
-    this.probeCooldownSamples = 0;
 
     const wasmBytes = options?.processorOptions?.wasmBytes;
     if (wasmBytes) {
@@ -24,10 +23,15 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
+      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order)) {
+        this.wasm.dsp_set_chain_order(msg.order[0], msg.order[1], msg.order[2]);
+      } else if (msg.type === 'effect-bypass' && this.ready) {
+        this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
+      } else if (msg.type === 'kill-wet' && this.ready) {
+        this.wasm.dsp_panic_kill_wet();
       } else if (msg.type === 'probe-latency' && this.ready) {
         this.probeActive = true;
         this.probeElapsedSamples = 0;
-        this.probeCooldownSamples = Math.floor(sampleRate * 0.015); // Ignore first 15ms electrical crosstalk if any
       }
     };
   }
@@ -73,8 +77,44 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       case 'panicMute':
         this.wasm.dsp_set_panic_mute(value ? 1 : 0);
         break;
-      case 'probeDelayEnabled':
-        this.wasm.dsp_set_probe_delay_enabled(value ? 1 : 0);
+      case 'pitchSemitones':
+        this.wasm.dsp_pitch_set_semitones(value);
+        break;
+      case 'pitchBlend':
+        this.wasm.dsp_pitch_set_blend(value);
+        break;
+      case 'pitchToneHz':
+        this.wasm.dsp_pitch_set_tone_hz(value);
+        break;
+      case 'ringFreqHz':
+        this.wasm.dsp_ring_set_freq_hz(value);
+        break;
+      case 'ringWaveform':
+        this.wasm.dsp_ring_set_waveform(value);
+        break;
+      case 'ringEnvMod':
+        this.wasm.dsp_ring_set_env_mod(value);
+        break;
+      case 'ringBlend':
+        this.wasm.dsp_ring_set_blend(value);
+        break;
+      case 'reverbDecay':
+        this.wasm.dsp_reverb_set_decay(value);
+        break;
+      case 'reverbDamping':
+        this.wasm.dsp_reverb_set_damping(value);
+        break;
+      case 'reverbPreDelayMs':
+        this.wasm.dsp_reverb_set_pre_delay_ms(value);
+        break;
+      case 'reverbModDepth':
+        this.wasm.dsp_reverb_set_mod_depth(value);
+        break;
+      case 'reverbBlend':
+        this.wasm.dsp_reverb_set_blend(value);
+        break;
+      case 'reverbTrails':
+        this.wasm.dsp_reverb_set_trails(value ? 1 : 0);
         break;
     }
   }
@@ -106,7 +146,6 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       heap.fill(0, inOffset, inOffset + numSamples);
     }
 
-    // Loopback latency probe detection on input
     if (this.probeActive && inCh0) {
       for (let i = 0; i < numSamples; i++) {
         const sampleIdx = this.probeElapsedSamples + i;
@@ -133,7 +172,6 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       output[ch].set(processed);
     }
 
-    // Emit short click pulse on first block of loopback probe
     if (this.probeActive && this.probeElapsedSamples <= numSamples) {
       for (let i = 0; i < Math.min(16, numSamples); i++) {
         const pulse = 0.55 * Math.sin((i / 16) * Math.PI * 2);

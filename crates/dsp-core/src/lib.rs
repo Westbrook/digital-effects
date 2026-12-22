@@ -2,13 +2,16 @@
 //! Designed to run identically inside a WebAssembly `AudioWorklet` and native `CoreAudio`/`cpal`.
 
 pub mod conditioning;
+pub mod effects;
 
 use conditioning::{db_to_linear, flush_denormal, HighPassFilter, NoiseGate, SafetyLimiter};
+use effects::{pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod, EffectId};
 
 pub const MAX_BLOCK_SIZE: usize = 1024;
-const MAX_PROBE_DELAY_SAMPLES: usize = 48_000; // 1s @ 48 kHz
+pub const NUM_EFFECTS: usize = 3;
 
-/// Phase 0 diagnostic engine: Input Conditioning + optional clean slapback probe + Output Safety Limiter.
+/// Phase 1 live DSP engine:
+/// Input Conditioning -> Reorderable 3-Slot Chain (Pitch/Octave, Ring Mod, Reverb) -> Safety Limiter.
 pub struct DspEngine {
     sample_rate: f32,
     input_trim: f32,
@@ -19,14 +22,14 @@ pub struct DspEngine {
     gate: NoiseGate,
     gate_enabled: bool,
     limiter: SafetyLimiter,
-    bypass: bool,
+    bypass_all: bool,
     panic_mute: bool,
 
-    // Simple Phase 0 probe delay (verifies wet/dry buffer processing & audible latency)
-    probe_delay_enabled: bool,
-    probe_delay_buf: [f32; MAX_PROBE_DELAY_SAMPLES],
-    probe_delay_write_idx: usize,
-    probe_delay_samples: usize,
+    // Reorderable effect chain
+    pub chain_order: [EffectId; NUM_EFFECTS],
+    pub pitch_octave: PitchOctave,
+    pub ring_mod: RingMod,
+    pub reverb: Reverb,
 
     // Metering (updated per block)
     pub input_peak: f32,
@@ -40,7 +43,6 @@ pub struct DspEngine {
 impl DspEngine {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8000.0);
-        let delay_samples = ((0.220 * sr) as usize).min(MAX_PROBE_DELAY_SAMPLES - 1);
         Self {
             sample_rate: sr,
             input_trim: 1.0,
@@ -51,12 +53,12 @@ impl DspEngine {
             gate: NoiseGate::new(sr),
             gate_enabled: true,
             limiter: SafetyLimiter::new(sr),
-            bypass: false,
+            bypass_all: false,
             panic_mute: false,
-            probe_delay_enabled: false,
-            probe_delay_buf: [0.0; MAX_PROBE_DELAY_SAMPLES],
-            probe_delay_write_idx: 0,
-            probe_delay_samples: delay_samples,
+            chain_order: [EffectId::PitchOctave, EffectId::RingMod, EffectId::Reverb],
+            pitch_octave: PitchOctave::new(sr),
+            ring_mod: RingMod::new(sr),
+            reverb: Reverb::new(sr),
             input_peak: 0.0,
             output_peak: 0.0,
             input_rms: 0.0,
@@ -87,28 +89,52 @@ impl DspEngine {
     }
 
     pub fn set_bypass(&mut self, bypass: bool) {
-        self.bypass = bypass;
+        self.bypass_all = bypass;
     }
 
     pub fn set_panic_mute(&mut self, mute: bool) {
         self.panic_mute = mute;
         if mute {
-            self.probe_delay_buf.fill(0.0);
+            self.panic_kill_wet();
         }
     }
 
-    pub fn set_probe_delay_enabled(&mut self, enabled: bool) {
-        if !enabled && self.probe_delay_enabled {
-            self.probe_delay_buf.fill(0.0);
+    /// Instantly clears all wet/feedback/reverb buffers without cutting dry audio or crashing.
+    pub fn panic_kill_wet(&mut self) {
+        self.pitch_octave.reset();
+        self.ring_mod.reset();
+        self.reverb.reset();
+    }
+
+    /// Sets the 3-slot effect execution order if valid (contains each EffectId once).
+    pub fn set_chain_order(&mut self, s0: u8, s1: u8, s2: u8) -> bool {
+        if let (Some(e0), Some(e1), Some(e2)) = (
+            EffectId::from_u8(s0),
+            EffectId::from_u8(s1),
+            EffectId::from_u8(s2),
+        ) {
+            if e0 != e1 && e1 != e2 && e0 != e2 {
+                self.chain_order = [e0, e1, e2];
+                return true;
+            }
         }
-        self.probe_delay_enabled = enabled;
+        false
+    }
+
+    pub fn set_effect_bypass(&mut self, effect_id: u8, bypassed: bool) {
+        match EffectId::from_u8(effect_id) {
+            Some(EffectId::PitchOctave) => self.pitch_octave.bypassed = bypassed,
+            Some(EffectId::RingMod) => self.ring_mod.bypassed = bypassed,
+            Some(EffectId::Reverb) => self.reverb.bypassed = bypassed,
+            None => {}
+        }
     }
 
     pub fn reset(&mut self) {
         self.hpf.reset();
         self.gate.reset();
         self.limiter.reset();
-        self.probe_delay_buf.fill(0.0);
+        self.panic_kill_wet();
         self.input_peak = 0.0;
         self.output_peak = 0.0;
         self.input_rms = 0.0;
@@ -116,7 +142,7 @@ impl DspEngine {
         self.clipped = false;
     }
 
-    /// Process a single mono audio block in-place from `input` into `output`.
+    /// Process a single mono audio block from `input` into `output`.
     /// Zero heap allocations, zero locks.
     pub fn process_block(&mut self, input: &[f32], output: &mut [f32]) {
         let len = input.len().min(output.len());
@@ -130,13 +156,14 @@ impl DspEngine {
         let mut out_sq_sum: f32 = 0.0;
         let mut any_clip = false;
 
-        // Smooth parameter ramps per sample
         let smooth = 0.005;
 
         for i in 0..len {
             let raw = if input[i].is_finite() { input[i] } else { 0.0 };
-            self.input_trim = flush_denormal(self.input_trim + (self.target_input_trim - self.input_trim) * smooth);
-            self.output_gain = flush_denormal(self.output_gain + (self.target_output_gain - self.output_gain) * smooth);
+            self.input_trim =
+                flush_denormal(self.input_trim + (self.target_input_trim - self.input_trim) * smooth);
+            self.output_gain =
+                flush_denormal(self.output_gain + (self.target_output_gain - self.output_gain) * smooth);
 
             let trimmed = raw * self.input_trim;
             let abs_in = trimmed.abs();
@@ -150,28 +177,25 @@ impl DspEngine {
 
             let processed = if self.panic_mute {
                 0.0
-            } else if self.bypass {
+            } else if self.bypass_all {
                 self.limiter.process(trimmed * self.output_gain)
             } else {
                 let hp = self.hpf.process(trimmed);
-                let gated = if self.gate_enabled {
+                let mut sig = if self.gate_enabled {
                     self.gate.process(hp)
                 } else {
                     hp
                 };
 
-                let effected = if self.probe_delay_enabled {
-                    let read_idx = (self.probe_delay_write_idx + MAX_PROBE_DELAY_SAMPLES - self.probe_delay_samples)
-                        % MAX_PROBE_DELAY_SAMPLES;
-                    let delayed = self.probe_delay_buf[read_idx];
-                    self.probe_delay_buf[self.probe_delay_write_idx] = flush_denormal(gated + delayed * 0.25);
-                    self.probe_delay_write_idx = (self.probe_delay_write_idx + 1) % MAX_PROBE_DELAY_SAMPLES;
-                    gated + delayed * 0.45
-                } else {
-                    gated
-                };
+                for slot in 0..NUM_EFFECTS {
+                    sig = match self.chain_order[slot] {
+                        EffectId::PitchOctave => self.pitch_octave.process(sig),
+                        EffectId::RingMod => self.ring_mod.process(sig),
+                        EffectId::Reverb => self.reverb.process(sig),
+                    };
+                }
 
-                self.limiter.process(effected * self.output_gain)
+                self.limiter.process(sig * self.output_gain)
             };
 
             output[i] = processed;
@@ -188,7 +212,11 @@ impl DspEngine {
         self.input_rms = (in_sq_sum * inv_n).sqrt();
         self.output_rms = (out_sq_sum * inv_n).sqrt();
         self.clipped = any_clip;
-        self.gate_open = if self.gate_enabled { self.gate.is_open } else { true };
+        self.gate_open = if self.gate_enabled {
+            self.gate.is_open
+        } else {
+            true
+        };
     }
 
     pub fn sample_rate(&self) -> f32 {
@@ -203,6 +231,13 @@ impl DspEngine {
 static mut ENGINE: Option<DspEngine> = None;
 static mut INPUT_BUF: [f32; MAX_BLOCK_SIZE] = [0.0; MAX_BLOCK_SIZE];
 static mut OUTPUT_BUF: [f32; MAX_BLOCK_SIZE] = [0.0; MAX_BLOCK_SIZE];
+
+#[inline(always)]
+unsafe fn with_engine(f: impl FnOnce(&mut DspEngine)) {
+    if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
+        f(e);
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn dsp_init(sample_rate: f32) {
@@ -225,130 +260,164 @@ pub extern "C" fn dsp_get_output_ptr() -> *const f32 {
 pub extern "C" fn dsp_process(num_samples: usize) {
     let n = num_samples.min(MAX_BLOCK_SIZE);
     unsafe {
-        if let Some(engine) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            let input_slice = core::slice::from_raw_parts(core::ptr::addr_of!(INPUT_BUF) as *const f32, n);
-            let output_slice = core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(OUTPUT_BUF) as *mut f32, n);
-            engine.process_block(input_slice, output_slice);
-        }
+        with_engine(|e| {
+            let input_slice =
+                core::slice::from_raw_parts(core::ptr::addr_of!(INPUT_BUF) as *const f32, n);
+            let output_slice =
+                core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(OUTPUT_BUF) as *mut f32, n);
+            e.process_block(input_slice, output_slice);
+        });
     }
 }
 
+// Conditioning & Global Controls
 #[no_mangle]
 pub extern "C" fn dsp_set_input_trim_db(db: f32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_input_trim_db(db);
-        }
-    }
+    unsafe { with_engine(|e| e.set_input_trim_db(db)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_output_gain_db(db: f32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_output_gain_db(db);
-        }
-    }
+    unsafe { with_engine(|e| e.set_output_gain_db(db)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_hpf_hz(hz: f32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_hpf_hz(hz);
-        }
-    }
+    unsafe { with_engine(|e| e.set_hpf_hz(hz)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_gate_threshold_db(db: f32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_gate_threshold_db(db);
-        }
-    }
+    unsafe { with_engine(|e| e.set_gate_threshold_db(db)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_gate_enabled(enabled: i32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_gate_enabled(enabled != 0);
-        }
-    }
+    unsafe { with_engine(|e| e.set_gate_enabled(enabled != 0)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_bypass(bypass: i32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_bypass(bypass != 0);
-        }
-    }
+    unsafe { with_engine(|e| e.set_bypass(bypass != 0)); }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_set_panic_mute(mute: i32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_panic_mute(mute != 0);
-        }
-    }
+    unsafe { with_engine(|e| e.set_panic_mute(mute != 0)); }
 }
 
 #[no_mangle]
-pub extern "C" fn dsp_set_probe_delay_enabled(enabled: i32) {
-    unsafe {
-        if let Some(e) = (*core::ptr::addr_of_mut!(ENGINE)).as_mut() {
-            e.set_probe_delay_enabled(enabled != 0);
-        }
-    }
+pub extern "C" fn dsp_panic_kill_wet() {
+    unsafe { with_engine(|e| e.panic_kill_wet()); }
 }
 
+#[no_mangle]
+pub extern "C" fn dsp_set_chain_order(s0: u8, s1: u8, s2: u8) {
+    unsafe { with_engine(|e| { e.set_chain_order(s0, s1, s2); }); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_set_effect_bypass(effect_id: u8, bypassed: i32) {
+    unsafe { with_engine(|e| e.set_effect_bypass(effect_id, bypassed != 0)); }
+}
+
+// Pitch/Octave Params
+#[no_mangle]
+pub extern "C" fn dsp_pitch_set_semitones(semitones: f32) {
+    unsafe { with_engine(|e| e.pitch_octave.set_semitones(semitones)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_pitch_set_blend(blend: f32) {
+    unsafe { with_engine(|e| e.pitch_octave.set_blend(blend)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_pitch_set_tone_hz(hz: f32) {
+    unsafe { with_engine(|e| e.pitch_octave.set_tone_hz(hz)); }
+}
+
+// Ring Mod Params
+#[no_mangle]
+pub extern "C" fn dsp_ring_set_freq_hz(hz: f32) {
+    unsafe { with_engine(|e| e.ring_mod.set_freq_hz(hz)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_ring_set_waveform(waveform: u8) {
+    unsafe { with_engine(|e| e.ring_mod.set_waveform(waveform)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_ring_set_env_mod(amount: f32) {
+    unsafe { with_engine(|e| e.ring_mod.set_env_mod(amount)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_ring_set_blend(blend: f32) {
+    unsafe { with_engine(|e| e.ring_mod.set_blend(blend)); }
+}
+
+// Reverb Params
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_decay(decay: f32) {
+    unsafe { with_engine(|e| e.reverb.set_decay(decay)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_damping(damping: f32) {
+    unsafe { with_engine(|e| e.reverb.set_damping(damping)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_pre_delay_ms(ms: f32) {
+    unsafe { with_engine(|e| e.reverb.set_pre_delay_ms(ms)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_mod_depth(depth: f32) {
+    unsafe { with_engine(|e| e.reverb.set_mod_depth(depth)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_blend(blend: f32) {
+    unsafe { with_engine(|e| e.reverb.set_blend(blend)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_reverb_set_trails(trails: i32) {
+    unsafe { with_engine(|e| e.reverb.trails = trails != 0); }
+}
+
+// Metering Getters
 #[no_mangle]
 pub extern "C" fn dsp_get_input_peak() -> f32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.input_peak)
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.input_peak) }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_get_output_peak() -> f32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.output_peak)
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.output_peak) }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_get_input_rms() -> f32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.input_rms)
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.input_rms) }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_get_output_rms() -> f32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.output_rms)
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.output_rms) }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_get_clipped() -> i32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE))
-            .as_ref()
-            .map_or(0, |e| if e.clipped { 1 } else { 0 })
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0, |e| if e.clipped { 1 } else { 0 }) }
 }
 
 #[no_mangle]
 pub extern "C" fn dsp_get_gate_open() -> i32 {
-    unsafe {
-        (*core::ptr::addr_of!(ENGINE))
-            .as_ref()
-            .map_or(1, |e| if e.gate_open { 1 } else { 0 })
-    }
+    unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(1, |e| if e.gate_open { 1 } else { 0 }) }
 }
 
 // ============================================================================
@@ -364,14 +433,14 @@ mod tests {
     fn limiter_caps_hot_signal_below_ceiling() {
         let mut engine = DspEngine::new(48_000.0);
         engine.set_gate_enabled(false);
-        engine.set_input_trim_db(18.0); // +18 dB boost
+        engine.set_input_trim_db(18.0);
         let mut input = [0.0_f32; 128];
         let mut output = [0.0_f32; 128];
 
         for b in 0..20 {
             for i in 0..128 {
                 let t = ((b * 128 + i) as f32) / 48_000.0;
-                input[i] = 0.8 * (2.0 * PI * 116.54 * t).sin(); // Bb2 trombone note
+                input[i] = 0.8 * (2.0 * PI * 116.54 * t).sin();
             }
             engine.process_block(&input, &mut output);
             for &s in &output {
@@ -404,6 +473,7 @@ mod tests {
     fn hpf_attenuates_sub_rumble_and_passes_trombone_fundamental() {
         let mut engine = DspEngine::new(48_000.0);
         engine.set_gate_enabled(false);
+        engine.reverb.bypassed = true;
         engine.set_hpf_hz(60.0);
 
         let mut run_sine = |freq_hz: f32| -> f32 {
@@ -417,12 +487,57 @@ mod tests {
                 }
                 engine.process_block(&input, &mut output);
             }
-            // Measure RMS of last block
             (output.iter().map(|s| s * s).sum::<f32>() / 128.0).sqrt()
         };
 
         let rms_15hz = run_sine(15.0);
         let rms_116hz = run_sine(116.54);
         assert!(rms_15hz < rms_116hz * 0.2, "15Hz={}, 116Hz={}", rms_15hz, rms_116hz);
+    }
+
+    #[test]
+    fn pitch_ring_and_reverb_produce_clean_finite_output() {
+        let mut engine = DspEngine::new(48_000.0);
+        engine.set_gate_enabled(false);
+        engine.pitch_octave.bypassed = false;
+        engine.pitch_octave.set_semitones(-12.0);
+        engine.pitch_octave.set_blend(0.5);
+        engine.ring_mod.bypassed = false;
+        engine.ring_mod.set_freq_hz(140.0);
+        engine.ring_mod.set_blend(0.4);
+        engine.reverb.bypassed = false;
+        engine.reverb.set_decay(0.8);
+        engine.reverb.set_blend(0.4);
+
+        let mut input = [0.0_f32; 128];
+        let mut output = [0.0_f32; 128];
+        for b in 0..50 {
+            for i in 0..128 {
+                let t = (b * 128 + i) as f32 / 48_000.0;
+                input[i] = 0.3 * (2.0 * PI * 116.54 * t).sin();
+            }
+            engine.process_block(&input, &mut output);
+            assert!(output.iter().all(|s| s.is_finite()));
+        }
+
+        // Verify panic_kill_wet clears reverb/pitch buffers to silence when input is 0
+        engine.hpf.reset();
+        engine.panic_kill_wet();
+        let silence = [0.0_f32; 128];
+        engine.process_block(&silence, &mut output);
+        let tail_energy: f32 = output.iter().map(|s| s.abs()).sum();
+        assert!(tail_energy < 1.0e-5, "Reverb tail not cleared: {}", tail_energy);
+    }
+
+    #[test]
+    fn chain_reordering_validates_unique_slots() {
+        let mut engine = DspEngine::new(48_000.0);
+        assert!(engine.set_chain_order(2, 0, 1));
+        assert_eq!(
+            engine.chain_order,
+            [EffectId::Reverb, EffectId::PitchOctave, EffectId::RingMod]
+        );
+        // Reject duplicate slot IDs
+        assert!(!engine.set_chain_order(1, 1, 2));
     }
 }
