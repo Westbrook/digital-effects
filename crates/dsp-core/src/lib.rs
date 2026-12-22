@@ -5,13 +5,15 @@ pub mod conditioning;
 pub mod effects;
 
 use conditioning::{db_to_linear, flush_denormal, HighPassFilter, NoiseGate, SafetyLimiter};
-use effects::{pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod, EffectId};
+use effects::{
+    granular::GranularDelay, pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod, EffectId,
+};
 
 pub const MAX_BLOCK_SIZE: usize = 1024;
-pub const NUM_EFFECTS: usize = 3;
+pub const NUM_EFFECTS: usize = 4;
 
-/// Phase 1 live DSP engine:
-/// Input Conditioning -> Reorderable 3-Slot Chain (Pitch/Octave, Ring Mod, Reverb) -> Safety Limiter.
+/// Phase 2 V1 complete DSP engine:
+/// Input Conditioning -> Reorderable 4-Slot Chain (Pitch/Octave, Ring Mod, Granular, Reverb) -> Safety Limiter.
 pub struct DspEngine {
     sample_rate: f32,
     input_trim: f32,
@@ -25,11 +27,12 @@ pub struct DspEngine {
     bypass_all: bool,
     panic_mute: bool,
 
-    // Reorderable effect chain
+    // Reorderable 4-slot effect chain
     pub chain_order: [EffectId; NUM_EFFECTS],
     pub pitch_octave: PitchOctave,
     pub ring_mod: RingMod,
     pub reverb: Reverb,
+    pub granular: GranularDelay,
 
     // Metering (updated per block)
     pub input_peak: f32,
@@ -55,10 +58,16 @@ impl DspEngine {
             limiter: SafetyLimiter::new(sr),
             bypass_all: false,
             panic_mute: false,
-            chain_order: [EffectId::PitchOctave, EffectId::RingMod, EffectId::Reverb],
+            chain_order: [
+                EffectId::PitchOctave,
+                EffectId::RingMod,
+                EffectId::Granular,
+                EffectId::Reverb,
+            ],
             pitch_octave: PitchOctave::new(sr),
             ring_mod: RingMod::new(sr),
             reverb: Reverb::new(sr),
+            granular: GranularDelay::new(sr),
             input_peak: 0.0,
             output_peak: 0.0,
             input_rms: 0.0,
@@ -99,24 +108,32 @@ impl DspEngine {
         }
     }
 
-    /// Instantly clears all wet/feedback/reverb buffers without cutting dry audio or crashing.
+    /// Instantly clears all wet/feedback/granular/reverb buffers without cutting dry audio or crashing.
     pub fn panic_kill_wet(&mut self) {
         self.pitch_octave.reset();
         self.ring_mod.reset();
+        self.granular.reset();
         self.reverb.reset();
     }
 
-    /// Sets the 3-slot effect execution order if valid (contains each EffectId once).
-    pub fn set_chain_order(&mut self, s0: u8, s1: u8, s2: u8) -> bool {
-        if let (Some(e0), Some(e1), Some(e2)) = (
+    /// Sets the 4-slot effect execution order if valid (contains each EffectId once).
+    pub fn set_chain_order(&mut self, s0: u8, s1: u8, s2: u8, s3: u8) -> bool {
+        if let (Some(e0), Some(e1), Some(e2), Some(e3)) = (
             EffectId::from_u8(s0),
             EffectId::from_u8(s1),
             EffectId::from_u8(s2),
+            EffectId::from_u8(s3),
         ) {
-            if e0 != e1 && e1 != e2 && e0 != e2 {
-                self.chain_order = [e0, e1, e2];
-                return true;
+            let arr = [e0, e1, e2, e3];
+            for i in 0..NUM_EFFECTS {
+                for j in (i + 1)..NUM_EFFECTS {
+                    if arr[i] == arr[j] {
+                        return false;
+                    }
+                }
             }
+            self.chain_order = arr;
+            return true;
         }
         false
     }
@@ -126,6 +143,7 @@ impl DspEngine {
             Some(EffectId::PitchOctave) => self.pitch_octave.bypassed = bypassed,
             Some(EffectId::RingMod) => self.ring_mod.bypassed = bypassed,
             Some(EffectId::Reverb) => self.reverb.bypassed = bypassed,
+            Some(EffectId::Granular) => self.granular.bypassed = bypassed,
             None => {}
         }
     }
@@ -191,6 +209,7 @@ impl DspEngine {
                     sig = match self.chain_order[slot] {
                         EffectId::PitchOctave => self.pitch_octave.process(sig),
                         EffectId::RingMod => self.ring_mod.process(sig),
+                        EffectId::Granular => self.granular.process(sig),
                         EffectId::Reverb => self.reverb.process(sig),
                     };
                 }
@@ -312,8 +331,8 @@ pub extern "C" fn dsp_panic_kill_wet() {
 }
 
 #[no_mangle]
-pub extern "C" fn dsp_set_chain_order(s0: u8, s1: u8, s2: u8) {
-    unsafe { with_engine(|e| { e.set_chain_order(s0, s1, s2); }); }
+pub extern "C" fn dsp_set_chain_order(s0: u8, s1: u8, s2: u8, s3: u8) {
+    unsafe { with_engine(|e| { e.set_chain_order(s0, s1, s2, s3); }); }
 }
 
 #[no_mangle]
@@ -387,6 +406,47 @@ pub extern "C" fn dsp_reverb_set_blend(blend: f32) {
 #[no_mangle]
 pub extern "C" fn dsp_reverb_set_trails(trails: i32) {
     unsafe { with_engine(|e| e.reverb.trails = trails != 0); }
+}
+
+// Granular Freeze/Delay Params
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_mode(mode: u8) {
+    unsafe { with_engine(|e| e.granular.set_mode(mode)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_blend(blend: f32) {
+    unsafe { with_engine(|e| e.granular.set_blend(blend)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_feedback(fb: f32) {
+    unsafe { with_engine(|e| e.granular.set_feedback(fb)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_delay_pitch(val: f32) {
+    unsafe { with_engine(|e| e.granular.set_delay_pitch(val)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_param(val: f32) {
+    unsafe { with_engine(|e| e.granular.set_param(val)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_chop(val: f32) {
+    unsafe { with_engine(|e| e.granular.set_chop(val)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_freeze(freeze: i32) {
+    unsafe { with_engine(|e| e.granular.set_freeze(freeze != 0)); }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_granular_set_trails(trails: i32) {
+    unsafe { with_engine(|e| e.granular.trails = trails != 0); }
 }
 
 // Metering Getters
@@ -520,7 +580,6 @@ mod tests {
             assert!(output.iter().all(|s| s.is_finite()));
         }
 
-        // Verify panic_kill_wet clears reverb/pitch buffers to silence when input is 0
         engine.hpf.reset();
         engine.panic_kill_wet();
         let silence = [0.0_f32; 128];
@@ -530,14 +589,55 @@ mod tests {
     }
 
     #[test]
+    fn granular_all_modes_and_freeze_are_stable() {
+        let mut engine = DspEngine::new(48_000.0);
+        engine.set_gate_enabled(false);
+        engine.reverb.bypassed = true;
+        engine.granular.bypassed = false;
+        engine.granular.set_blend(1.0);
+        engine.granular.set_feedback(0.65);
+        engine.granular.set_delay_pitch(0.02);
+
+        let mut input = [0.0_f32; 128];
+        let mut output = [0.0_f32; 128];
+
+        for mode in 0..8 {
+            engine.granular.set_mode(mode);
+            engine.granular.set_freeze(false);
+            for b in 0..40 {
+                for i in 0..128 {
+                    let t = (b * 128 + i) as f32 / 48_000.0;
+                    input[i] = 0.35 * (2.0 * PI * 146.83 * t).sin();
+                }
+                engine.process_block(&input, &mut output);
+                assert!(output.iter().all(|s| s.is_finite()));
+            }
+            // Test freeze sustains finite audio when input drops to zero
+            engine.granular.set_freeze(true);
+            let silence = [0.0_f32; 128];
+            let mut frozen_energy = 0.0_f32;
+            for _ in 0..10 {
+                engine.process_block(&silence, &mut output);
+                assert!(output.iter().all(|s| s.is_finite()));
+                frozen_energy += output.iter().map(|s| s.abs()).sum::<f32>();
+            }
+            assert!(frozen_energy > 0.01, "Mode {} freeze produced silence", mode);
+        }
+    }
+
+    #[test]
     fn chain_reordering_validates_unique_slots() {
         let mut engine = DspEngine::new(48_000.0);
-        assert!(engine.set_chain_order(2, 0, 1));
+        assert!(engine.set_chain_order(2, 3, 0, 1));
         assert_eq!(
             engine.chain_order,
-            [EffectId::Reverb, EffectId::PitchOctave, EffectId::RingMod]
+            [
+                EffectId::Reverb,
+                EffectId::Granular,
+                EffectId::PitchOctave,
+                EffectId::RingMod
+            ]
         );
-        // Reject duplicate slot IDs
-        assert!(!engine.set_chain_order(1, 1, 2));
+        assert!(!engine.set_chain_order(1, 1, 2, 3));
     }
 }

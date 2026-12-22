@@ -24,7 +24,7 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
       } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order)) {
-        this.wasm.dsp_set_chain_order(msg.order[0], msg.order[1], msg.order[2]);
+        this.wasm.dsp_set_chain_order(msg.order[0], msg.order[1], msg.order[2], msg.order[3]);
       } else if (msg.type === 'effect-bypass' && this.ready) {
         this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
       } else if (msg.type === 'kill-wet' && this.ready) {
@@ -115,6 +115,30 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
         break;
       case 'reverbTrails':
         this.wasm.dsp_reverb_set_trails(value ? 1 : 0);
+        break;
+      case 'granularMode':
+        this.wasm.dsp_granular_set_mode(value);
+        break;
+      case 'granularBlend':
+        this.wasm.dsp_granular_set_blend(value);
+        break;
+      case 'granularFeedback':
+        this.wasm.dsp_granular_set_feedback(value);
+        break;
+      case 'granularDelayPitch':
+        this.wasm.dsp_granular_set_delay_pitch(value);
+        break;
+      case 'granularParam':
+        this.wasm.dsp_granular_set_param(value);
+        break;
+      case 'granularChop':
+        this.wasm.dsp_granular_set_chop(value);
+        break;
+      case 'granularFreeze':
+        this.wasm.dsp_granular_set_freeze(value ? 1 : 0);
+        break;
+      case 'granularTrails':
+        this.wasm.dsp_granular_set_trails(value ? 1 : 0);
         break;
     }
   }

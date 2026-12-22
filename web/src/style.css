@@ -303,14 +303,27 @@ button:disabled {
 
 .stomp-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 820px) {
+  .stomp-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
   .stomp-grid {
     grid-template-columns: 1fr;
   }
+}
+
+button.freeze-on {
+  background: rgba(6, 182, 212, 0.25);
+  border-color: #22d3ee;
+  color: #cffafe;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
 }
 
 .stomp-btn {
@@ -406,11 +419,17 @@ button:disabled {
 
 .chain-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 
-@media (max-width: 680px) {
+@media (max-width: 820px) {
+  .chain-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
   .chain-strip {
     grid-template-columns: 1fr;
   }

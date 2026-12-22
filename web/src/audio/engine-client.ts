@@ -261,7 +261,7 @@ export class DspEngineClient {
     this.worklet?.port.postMessage({ type: 'param', name, value });
   }
 
-  setChainOrder(order: [EffectIdNum, EffectIdNum, EffectIdNum]): void {
+  setChainOrder(order: [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum]): void {
     this.worklet?.port.postMessage({ type: 'chain-order', order });
   }
 
@@ -286,6 +286,16 @@ export class DspEngineClient {
     this.setParam('ringWaveform', preset.ring.waveform);
     this.setParam('ringEnvMod', preset.ring.envMod);
     this.setParam('ringBlend', preset.ring.blend);
+
+    this.setEffectBypass(3, preset.granular.bypassed);
+    this.setParam('granularMode', preset.granular.mode);
+    this.setParam('granularBlend', preset.granular.blend);
+    this.setParam('granularFeedback', preset.granular.feedback);
+    this.setParam('granularDelayPitch', preset.granular.delayPitch);
+    this.setParam('granularParam', preset.granular.param);
+    this.setParam('granularChop', preset.granular.chop);
+    this.setParam('granularFreeze', preset.granular.freeze);
+    this.setParam('granularTrails', preset.granular.trails);
 
     this.setEffectBypass(2, preset.reverb.bypassed);
     this.setParam('reverbDecay', preset.reverb.decay);

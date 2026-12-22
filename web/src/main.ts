@@ -7,6 +7,7 @@ import {
 } from './audio/engine-client';
 import {
   EffectIdNum,
+  GRANULAR_MODES,
   MACRO_TARGETS,
   MacroTarget,
   RigPreset,
@@ -18,6 +19,7 @@ const EFFECT_NAMES: Record<EffectIdNum, string> = {
   0: 'Pitch / Octave',
   1: 'Ring Mod',
   2: 'Reverb',
+  3: 'Granular Freeze',
 };
 
 const engine = new DspEngineClient();
@@ -96,7 +98,10 @@ app.innerHTML = `
       </div>
 
       <div class="card" style="margin-top: 14px;">
-        <h2>Live Effect Stomps</h2>
+        <div class="card-header">
+          <h2>Live Effect Stomps</h2>
+          <button id="btn-freeze-pad" class="small">Freeze Buffer: OFF</button>
+        </div>
         <div id="stomp-grid" class="stomp-grid"></div>
       </div>
 
@@ -226,6 +231,16 @@ function getMacroValue(param: MacroTarget['param']): number {
       return activeRig.reverb.decay;
     case 'reverbBlend':
       return activeRig.reverb.blend;
+    case 'granularDelayPitch':
+      return activeRig.granular.delayPitch;
+    case 'granularParam':
+      return activeRig.granular.param;
+    case 'granularChop':
+      return activeRig.granular.chop;
+    case 'granularFeedback':
+      return activeRig.granular.feedback;
+    case 'granularBlend':
+      return activeRig.granular.blend;
   }
 }
 
@@ -248,6 +263,21 @@ function setMacroValue(param: MacroTarget['param'], value: number): void {
       break;
     case 'reverbBlend':
       activeRig.reverb.blend = value;
+      break;
+    case 'granularDelayPitch':
+      activeRig.granular.delayPitch = value;
+      break;
+    case 'granularParam':
+      activeRig.granular.param = value;
+      break;
+    case 'granularChop':
+      activeRig.granular.chop = value;
+      break;
+    case 'granularFeedback':
+      activeRig.granular.feedback = value;
+      break;
+    case 'granularBlend':
+      activeRig.granular.blend = value;
       break;
   }
   engine.setParam(param, value);
@@ -277,13 +307,19 @@ function renderPresets(): void {
   });
 }
 
+function renderFreezePad(): void {
+  const btn = document.getElementById('btn-freeze-pad') as HTMLButtonElement;
+  btn.textContent = activeRig.granular.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer: OFF';
+  btn.classList.toggle('freeze-on', activeRig.granular.freeze);
+}
+
 function renderStomps(): void {
   const grid = document.getElementById('stomp-grid')!;
   const items: { id: EffectIdNum; bypassed: boolean; sub: string }[] = [
     {
       id: 0,
       bypassed: activeRig.pitch.bypassed,
-      sub: `${activeRig.pitch.semitones >= 0 ? '+' : ''}${activeRig.pitch.semitones.toFixed(1)} st · ${Math.round(activeRig.pitch.blend * 100)}% mix`,
+      sub: `${activeRig.pitch.semitones >= 0 ? '+' : ''}${activeRig.pitch.semitones.toFixed(1)} st · ${Math.round(activeRig.pitch.blend * 100)}%`,
     },
     {
       id: 1,
@@ -291,9 +327,14 @@ function renderStomps(): void {
       sub: `${Math.round(activeRig.ring.freqHz)} Hz ${activeRig.ring.waveform === 0 ? 'Sine' : 'Tri'} · ${Math.round(activeRig.ring.blend * 100)}%`,
     },
     {
+      id: 3,
+      bypassed: activeRig.granular.bypassed,
+      sub: `${GRANULAR_MODES[activeRig.granular.mode]} · ${Math.round(activeRig.granular.blend * 100)}%`,
+    },
+    {
       id: 2,
       bypassed: activeRig.reverb.bypassed,
-      sub: `${Math.round(activeRig.reverb.decay * 100)}% decay · ${Math.round(activeRig.reverb.blend * 100)}% mix`,
+      sub: `${Math.round(activeRig.reverb.decay * 100)}% decay · ${Math.round(activeRig.reverb.blend * 100)}%`,
     },
   ];
 
@@ -324,6 +365,9 @@ function toggleEffectBypass(id: EffectIdNum): void {
   } else if (id === 1) {
     activeRig.ring.bypassed = !activeRig.ring.bypassed;
     bypassed = activeRig.ring.bypassed;
+  } else if (id === 3) {
+    activeRig.granular.bypassed = !activeRig.granular.bypassed;
+    bypassed = activeRig.granular.bypassed;
   } else {
     activeRig.reverb.bypassed = !activeRig.reverb.bypassed;
     bypassed = activeRig.reverb.bypassed;
@@ -366,7 +410,9 @@ function renderChain(): void {
           ? activeRig.pitch.bypassed
           : id === 1
             ? activeRig.ring.bypassed
-            : activeRig.reverb.bypassed;
+            : id === 3
+              ? activeRig.granular.bypassed
+              : activeRig.reverb.bypassed;
       return `
         <div class="chain-slot ${selectedEffect === id ? 'selected' : ''}" data-select="${id}">
           <div class="chain-slot-top">
@@ -375,7 +421,7 @@ function renderChain(): void {
           </div>
           <div class="chain-slot-actions">
             <button class="small" data-move-left="${idx}" ${idx === 0 ? 'disabled' : ''}>◀</button>
-            <button class="small" data-move-right="${idx}" ${idx === 2 ? 'disabled' : ''}>▶</button>
+            <button class="small" data-move-right="${idx}" ${idx === 3 ? 'disabled' : ''}>▶</button>
           </div>
         </div>
       `;
@@ -401,7 +447,7 @@ function renderChain(): void {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveLeft);
       if (idx > 0) {
-        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum];
+        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum];
         [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -413,8 +459,8 @@ function renderChain(): void {
   strip.querySelectorAll<HTMLButtonElement>('[data-move-right]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.moveRight);
-      if (idx < 2) {
-        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum];
+      if (idx < 3) {
+        const order = [...activeRig.chainOrder] as [EffectIdNum, EffectIdNum, EffectIdNum, EffectIdNum];
         [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
         activeRig.chainOrder = order;
         engine.setChainOrder(order);
@@ -435,7 +481,9 @@ function renderEditor(): void {
       ? activeRig.pitch.bypassed
       : selectedEffect === 1
         ? activeRig.ring.bypassed
-        : activeRig.reverb.bypassed;
+        : selectedEffect === 3
+          ? activeRig.granular.bypassed
+          : activeRig.reverb.bypassed;
   bypassBtn.textContent = isBypassed ? 'Bypassed' : 'Active';
   bypassBtn.classList.toggle('stomp-on', !isBypassed);
 
@@ -542,7 +590,7 @@ function renderEditor(): void {
       engine.setParam('ringBlend', v);
       renderStomps();
     });
-  } else {
+  } else if (selectedEffect === 2) {
     body.innerHTML = `
       <div class="chip-row" style="margin-bottom: 12px;">
         <button class="small ${activeRig.reverb.trails ? 'active' : ''}" id="ed-rev-trails">Trails: ${activeRig.reverb.trails ? 'ON' : 'OFF'}</button>
@@ -605,16 +653,114 @@ function renderEditor(): void {
       engine.setParam('reverbBlend', v);
       renderStomps();
     });
+  } else if (selectedEffect === 3) {
+    const modeChips = GRANULAR_MODES.map(
+      (label, idx) =>
+        `<button class="small ${activeRig.granular.mode === idx ? 'active' : ''}" data-gmode="${idx}">${label}</button>`
+    ).join('');
+
+    body.innerHTML = `
+      <div class="chip-row" style="margin-bottom: 12px;">
+        ${modeChips}
+      </div>
+      <div class="chip-row" style="margin-bottom: 12px;">
+        <button class="small ${activeRig.granular.freeze ? 'freeze-on' : ''}" id="ed-g-freeze">${activeRig.granular.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer: OFF'}</button>
+        <button class="small ${activeRig.granular.trails ? 'active' : ''}" id="ed-g-trails">Trails: ${activeRig.granular.trails ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="control-group">
+        <div class="control-header"><span>${activeRig.granular.mode >= 5 ? 'Pitch Shift' : 'Delay Time'}</span><span id="ed-gdp-v" class="control-val">${Math.round(activeRig.granular.delayPitch * 100)}%</span></div>
+        <input id="ed-gdp" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.delayPitch}" />
+      </div>
+      <div class="control-group">
+        <div class="control-header"><span>Mode Param (Density / LFO / Rev / Pitch)</span><span id="ed-gparam-v" class="control-val">${Math.round(activeRig.granular.param * 100)}%</span></div>
+        <input id="ed-gparam" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.param}" />
+      </div>
+      <div class="control-group">
+        <div class="control-header"><span>Chop (Grain Size &le;50% | Auto-Freeze &gt;50%)</span><span id="ed-gchop-v" class="control-val">${Math.round(activeRig.granular.chop * 100)}%</span></div>
+        <input id="ed-gchop" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.chop}" />
+      </div>
+      <div class="control-group">
+        <div class="control-header"><span>Feedback</span><span id="ed-gfb-v" class="control-val">${Math.round(activeRig.granular.feedback * 100)}%</span></div>
+        <input id="ed-gfb" type="range" min="0" max="0.95" step="0.01" value="${activeRig.granular.feedback}" />
+      </div>
+      <div class="control-group">
+        <div class="control-header"><span>Wet / Dry Blend</span><span id="ed-gblend-v" class="control-val">${Math.round(activeRig.granular.blend * 100)}%</span></div>
+        <input id="ed-gblend" type="range" min="0" max="1" step="0.01" value="${activeRig.granular.blend}" />
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLButtonElement>('[data-gmode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const m = Number(b.dataset.gmode);
+        activeRig.granular.mode = m;
+        engine.setParam('granularMode', m);
+        renderEditor();
+        renderStomps();
+      });
+    });
+
+    document.getElementById('ed-g-freeze')!.addEventListener('click', () => {
+      activeRig.granular.freeze = !activeRig.granular.freeze;
+      engine.setParam('granularFreeze', activeRig.granular.freeze);
+      renderFreezePad();
+      renderEditor();
+    });
+
+    document.getElementById('ed-g-trails')!.addEventListener('click', () => {
+      activeRig.granular.trails = !activeRig.granular.trails;
+      engine.setParam('granularTrails', activeRig.granular.trails);
+      renderEditor();
+    });
+
+    (document.getElementById('ed-gdp') as HTMLInputElement).addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      activeRig.granular.delayPitch = v;
+      document.getElementById('ed-gdp-v')!.textContent = `${Math.round(v * 100)}%`;
+      engine.setParam('granularDelayPitch', v);
+    });
+    (document.getElementById('ed-gparam') as HTMLInputElement).addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      activeRig.granular.param = v;
+      document.getElementById('ed-gparam-v')!.textContent = `${Math.round(v * 100)}%`;
+      engine.setParam('granularParam', v);
+    });
+    (document.getElementById('ed-gchop') as HTMLInputElement).addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      activeRig.granular.chop = v;
+      document.getElementById('ed-gchop-v')!.textContent = `${Math.round(v * 100)}%`;
+      engine.setParam('granularChop', v);
+    });
+    (document.getElementById('ed-gfb') as HTMLInputElement).addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      activeRig.granular.feedback = v;
+      document.getElementById('ed-gfb-v')!.textContent = `${Math.round(v * 100)}%`;
+      engine.setParam('granularFeedback', v);
+    });
+    (document.getElementById('ed-gblend') as HTMLInputElement).addEventListener('input', (e) => {
+      const v = parseFloat((e.target as HTMLInputElement).value);
+      activeRig.granular.blend = v;
+      document.getElementById('ed-gblend-v')!.textContent = `${Math.round(v * 100)}%`;
+      engine.setParam('granularBlend', v);
+      renderStomps();
+    });
   }
 }
 
 function renderAll(): void {
   renderPresets();
+  renderFreezePad();
   renderStomps();
   renderXyControls();
   renderChain();
   renderEditor();
 }
+
+document.getElementById('btn-freeze-pad')!.addEventListener('click', () => {
+  activeRig.granular.freeze = !activeRig.granular.freeze;
+  engine.setParam('granularFreeze', activeRig.granular.freeze);
+  renderFreezePad();
+  if (activeTab === 'chain' && selectedEffect === 3) renderEditor();
+});
 
 function switchTab(tab: 'perform' | 'chain' | 'io'): void {
   activeTab = tab;
@@ -752,6 +898,9 @@ btnBypassAll.addEventListener('click', () => {
 
 btnKillWet.addEventListener('click', () => {
   engine.panicKillWet();
+  activeRig.granular.freeze = false;
+  renderFreezePad();
+  if (activeTab === 'chain' && selectedEffect === 3) renderEditor();
   btnKillWet.classList.add('active');
   setTimeout(() => btnKillWet.classList.remove('active'), 250);
 });

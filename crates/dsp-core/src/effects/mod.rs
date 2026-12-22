@@ -1,3 +1,4 @@
+pub mod granular;
 pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
@@ -8,6 +9,7 @@ pub enum EffectId {
     PitchOctave = 0,
     RingMod = 1,
     Reverb = 2,
+    Granular = 3,
 }
 
 impl EffectId {
@@ -16,6 +18,7 @@ impl EffectId {
             0 => Some(Self::PitchOctave),
             1 => Some(Self::RingMod),
             2 => Some(Self::Reverb),
+            3 => Some(Self::Granular),
             _ => None,
         }
     }
