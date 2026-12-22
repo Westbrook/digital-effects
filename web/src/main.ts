@@ -44,6 +44,7 @@ let engineRunning = false;
 let isBypassAll = false;
 let isPanicMute = false;
 let lastTapTime = 0;
+const minimizedEffects = new Set<EffectIdNum>();
 
 const conditioning = {
   inputTrimDb: 0,
@@ -110,7 +111,7 @@ app.innerHTML = `
         </div>
 
         <div class="card">
-          <h2>Bypassed Effects (Tap to Add to Rack)</h2>
+          <h2>Effects Dock (Active Minimized &amp; Bypassed)</h2>
           <div id="bypass-dock" class="bypass-dock"></div>
         </div>
 
@@ -375,20 +376,37 @@ function renderActiveRack(): void {
 
   const bypassedIds = activeRig.chainOrder.filter((id) => isEffectBypassed(id));
   const activeIds = activeRig.chainOrder.filter((id) => !isEffectBypassed(id));
+  const minimizedActiveIds = activeIds.filter((id) => minimizedEffects.has(id));
+  const expandedActiveIds = activeIds.filter((id) => !minimizedEffects.has(id));
+
+  const dockPills = [
+    ...minimizedActiveIds.map(
+      (id) =>
+        `<button class="bypass-pill active-min" data-expand="${id}" aria-label="Expand ${EFFECT_NAMES[id]} controls">ON &bull; ${EFFECT_NAMES[id]}</button>`
+    ),
+    ...bypassedIds.map(
+      (id) =>
+        `<button class="bypass-pill" data-activate="${id}" aria-label="Enable ${EFFECT_NAMES[id]}">+ ${EFFECT_NAMES[id]}</button>`
+    ),
+  ];
 
   dock.innerHTML =
-    bypassedIds.length === 0
-      ? '<span class="subtitle">All 9 effects active in rack below.</span>'
-      : bypassedIds
-          .map(
-            (id) =>
-              `<button class="bypass-pill" data-activate="${id}">+ ${EFFECT_NAMES[id]}</button>`
-          )
-          .join('');
+    dockPills.length === 0
+      ? '<span class="subtitle">All 9 effects expanded in rack below.</span>'
+      : dockPills.join('');
+
+  dock.querySelectorAll<HTMLButtonElement>('[data-expand]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      minimizedEffects.delete(Number(btn.dataset.expand) as EffectIdNum);
+      renderActiveRack();
+    });
+  });
 
   dock.querySelectorAll<HTMLButtonElement>('[data-activate]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      toggleEffectBypass(Number(btn.dataset.activate) as EffectIdNum);
+      const id = Number(btn.dataset.activate) as EffectIdNum;
+      minimizedEffects.delete(id);
+      toggleEffectBypass(id);
     });
   });
 
@@ -398,13 +416,22 @@ function renderActiveRack(): void {
     return;
   }
 
-  rack.innerHTML = activeIds
+  if (expandedActiveIds.length === 0) {
+    rack.innerHTML =
+      '<div class="rack-empty">All active effects are minimized in the dock above (still processing audio). Tap any green pill to expand its controls.</div>';
+    return;
+  }
+
+  rack.innerHTML = expandedActiveIds
     .map(
       (id) => `
       <div class="rack-card">
         <div class="rack-card-head">
           <span class="rack-card-title">${EFFECT_NAMES[id]}</span>
-          <button class="small stomp-on" data-rack-bypass="${id}">ON</button>
+          <div class="rack-card-actions">
+            <button class="small" data-rack-min="${id}" aria-label="Minimize ${EFFECT_NAMES[id]}">Min</button>
+            <button class="small stomp-on" data-rack-bypass="${id}" aria-label="Bypass ${EFFECT_NAMES[id]}">ON</button>
+          </div>
         </div>
         ${renderEffectControlsHtml(id, `r${id}-`)}
       </div>
@@ -412,13 +439,20 @@ function renderActiveRack(): void {
     )
     .join('');
 
+  rack.querySelectorAll<HTMLButtonElement>('[data-rack-min]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      minimizedEffects.add(Number(btn.dataset.rackMin) as EffectIdNum);
+      renderActiveRack();
+    });
+  });
+
   rack.querySelectorAll<HTMLButtonElement>('[data-rack-bypass]').forEach((btn) => {
     btn.addEventListener('click', () => {
       toggleEffectBypass(Number(btn.dataset.rackBypass) as EffectIdNum);
     });
   });
 
-  activeIds.forEach((id) => {
+  expandedActiveIds.forEach((id) => {
     bindEffectControls(id, `r${id}-`, () => {
       if (activeTab === 'chain' && selectedEffect === id) renderEditor();
       updateXyPuckAndReadout();

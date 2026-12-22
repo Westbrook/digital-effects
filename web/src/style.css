@@ -387,6 +387,12 @@ button:disabled {
   border-radius: 10px;
 }
 
+.bypass-pill.active-min {
+  background: var(--green-dim);
+  border-color: var(--green);
+  color: #dcfce7;
+}
+
 .active-rack {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
@@ -411,6 +417,12 @@ button:disabled {
   gap: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border);
+}
+
+.rack-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .rack-card-title {
