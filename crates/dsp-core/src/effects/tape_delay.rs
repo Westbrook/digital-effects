@@ -1,181 +1,283 @@
-//! Strymon El Capistan V2-inspired dTape Echo & Sound-on-Sound Micro-Looper.
-//! Features Fixed, Multi-Head, and Sound-on-Sound modes, capstan Wow & Flutter,
-//! Tape Age HF rolloff + bias saturation, and smooth tape-speed pitch glide.
+//! Strymon El Capistan–inspired tape echo with Fixed / Multi-Head / Sound-on-Sound modes.
+//!
+//! Modelled behaviours:
+//! * **Capstan transport**: wow (0.7 Hz) + flutter (5.3 Hz) + slow random drift modulate the read
+//!   position, with Hermite interpolation so the pitch wobble is smooth.
+//! * **Speed changes**: the delay time is slew-limited (read speed stays within ±25 %), so turning
+//!   the time knob produces the classic tape pitch dive/rise instead of a click.
+//! * **Tape age**: two-pole HF roll-off (11 kHz → 1.6 kHz), amplitude-proportional "crinkle"
+//!   noise and level-dependent saturation on the record head (gain-matched `tanh`, so quiet
+//!   playing stays clean).
+//! * **Feedback loop**: low-cut (head bump control) and saturating record stage keep repeats
+//!   stable even at near-infinite regeneration (Sound-on-Sound).
+//!
+//! Bypass keeps repeats ringing (`trails`); `reset()` is the explicit Clear action.
 
-use core::f32::consts::PI;
-use crate::conditioning::flush_denormal;
+use super::{Effect, ParamSpec};
+use crate::dsp::math::{flush_denormal, one_pole_coeff, tanh_approx, XorShift32};
+use crate::dsp::{BypassFader, DelayLine, Phasor, SlewSmoother, SmoothNoise, Smoother};
 
-const TAPE_BUF_SIZE: usize = 131_072; // ~2.73s @ 48 kHz (power of 2)
-const TAPE_BUF_MASK: usize = TAPE_BUF_SIZE - 1;
+const P_HEAD: u8 = 0;
+const P_TIME: u8 = 1;
+const P_REPEATS: u8 = 2;
+const P_WOW: u8 = 3;
+const P_AGE: u8 = 4;
+const P_BLEND: u8 = 5;
+const P_TRAILS: u8 = 6;
+
+pub const PARAMS: &[ParamSpec] = &[
+    ParamSpec::choice("tapeHeadMode", P_HEAD, 2, 0),
+    ParamSpec::float("tapeTimeMs", P_TIME, 60.0, 1_500.0, 380.0),
+    ParamSpec::float("tapeRepeats", P_REPEATS, 0.0, 0.96, 0.48),
+    ParamSpec::float("tapeWowFlutter", P_WOW, 0.0, 1.0, 0.30),
+    ParamSpec::float("tapeAge", P_AGE, 0.0, 1.0, 0.35),
+    ParamSpec::float("tapeBlend", P_BLEND, 0.0, 1.0, 0.42),
+    ParamSpec::boolean("tapeTrails", P_TRAILS, true),
+];
+
+const MAX_DELAY_SEC: f32 = 1.5;
+const CTRL_PERIOD: usize = 32;
+const RECORD_DRIVE: f32 = 1.5;
 
 pub struct TapeDelay {
     sample_rate: f32,
-    buf: Box<[f32]>,
-    write_idx: usize,
-    smoothed_delay_samples: f32,
-    target_delay_samples: f32,
-    wow_phase: f32,
-    flutter_phase: f32,
-    age_lpf_z1: f32,
-    rng_state: u32,
+    line: DelayLine,
+    delay: SlewSmoother,
+    wow: Phasor,
+    flutter: Phasor,
+    drift: SmoothNoise,
+    crinkle_rng: XorShift32,
 
-    // Parameters
-    head_mode: u8,   // 0: Fixed, 1: Multi-Head, 2: Sound-on-Sound
-    time_ms: f32,    // 60..1500 ms
-    repeats: f32,    // 0.0..0.96
-    wow_flutter: f32, // 0.0..1.0
-    tape_age: f32,   // 0.0..1.0
-    blend: f32,      // 0.0..1.0
+    age_lp1: f32,
+    age_lp2: f32,
+    age_coeff: f32,
+    ctrl_count: usize,
+    lowcut_z: f32,
+    lowcut_coeff: f32,
+
+    head_mode: u8,
+    tap2_gain: Smoother,
+    repeats: Smoother,
+    wow_flutter: Smoother,
+    age: Smoother,
+    blend: Smoother,
+    flush_when_dry: bool,
     pub trails: bool,
-    pub bypassed: bool,
+    bypass: BypassFader,
 }
 
 impl TapeDelay {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8000.0);
-        let init_delay = (0.380 * sr).clamp(64.0, (TAPE_BUF_SIZE - 1024) as f32);
+        let line = DelayLine::new(((MAX_DELAY_SEC + 0.25) * sr) as usize);
+        let idle = line.len();
+        let init = 0.380 * sr;
         Self {
             sample_rate: sr,
-            buf: vec![0.0; TAPE_BUF_SIZE].into_boxed_slice(),
-            write_idx: 0,
-            smoothed_delay_samples: init_delay,
-            target_delay_samples: init_delay,
-            wow_phase: 0.0,
-            flutter_phase: 0.0,
-            age_lpf_z1: 0.0,
-            rng_state: 0x9E37_79B9,
+            line,
+            delay: SlewSmoother::new(init, 120.0, 0.25, sr),
+            wow: Phasor::new(0.0),
+            flutter: Phasor::new(0.37),
+            drift: SmoothNoise::new(0x9E37_79B9, 0.9, sr),
+            crinkle_rng: XorShift32(0x1357_9BDF),
+            age_lp1: 0.0,
+            age_lp2: 0.0,
+            age_coeff: 0.5,
+            ctrl_count: 0,
+            lowcut_z: 0.0,
+            lowcut_coeff: one_pole_coeff(55.0, sr),
             head_mode: 0,
-            time_ms: 380.0,
-            repeats: 0.48,
-            wow_flutter: 0.30,
-            tape_age: 0.35,
-            blend: 0.42,
+            tap2_gain: Smoother::new(0.0, 20.0, sr),
+            repeats: Smoother::new(0.48, 25.0, sr),
+            wow_flutter: Smoother::new(0.30, 40.0, sr),
+            age: Smoother::new(0.35, 30.0, sr),
+            blend: Smoother::new(0.42, 15.0, sr),
+            flush_when_dry: false,
             trails: true,
-            bypassed: true,
+            bypass: BypassFader::new(sr, 8.0, idle),
         }
     }
 
     pub fn set_head_mode(&mut self, mode: u8) {
         self.head_mode = mode.min(2);
+        self.tap2_gain.set_target(if self.head_mode == 1 { 1.0 } else { 0.0 });
     }
 
     pub fn set_time_ms(&mut self, ms: f32) {
-        self.time_ms = ms.clamp(60.0, 1500.0);
-        self.target_delay_samples =
-            (self.time_ms * 0.001 * self.sample_rate).clamp(128.0, (TAPE_BUF_SIZE - 2048) as f32);
+        let ms = ms.clamp(60.0, MAX_DELAY_SEC * 1000.0);
+        let samples = (ms * 0.001 * self.sample_rate).clamp(128.0, self.line.max_delay() - 0.02 * self.sample_rate);
+        self.delay.set_target(samples);
     }
 
     pub fn set_repeats(&mut self, repeats: f32) {
-        self.repeats = repeats.clamp(0.0, 0.96);
+        self.repeats.set_target(repeats.clamp(0.0, 0.96));
     }
 
     pub fn set_wow_flutter(&mut self, amount: f32) {
-        self.wow_flutter = amount.clamp(0.0, 1.0);
+        self.wow_flutter.set_target(amount.clamp(0.0, 1.0));
     }
 
     pub fn set_tape_age(&mut self, age: f32) {
-        self.tape_age = age.clamp(0.0, 1.0);
+        self.age.set_target(age.clamp(0.0, 1.0));
     }
 
     pub fn set_blend(&mut self, blend: f32) {
-        self.blend = blend.clamp(0.0, 1.0);
+        self.blend.set_target(blend.clamp(0.0, 1.0));
     }
 
-    pub fn reset(&mut self) {
-        self.buf.fill(0.0);
-        self.write_idx = 0;
-        self.age_lpf_z1 = 0.0;
-    }
-
-    #[inline(always)]
-    fn next_crinkle(&mut self) -> f32 {
-        let mut x = self.rng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng_state = x;
-        ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
-    }
-
-    #[inline(always)]
-    fn read_cubic(&self, delay_samples: f32) -> f32 {
-        let d = delay_samples.clamp(4.0, (TAPE_BUF_SIZE - 8) as f32);
-        let pos = (self.write_idx as f32) - d;
-        let wrapped = pos.rem_euclid(TAPE_BUF_SIZE as f32);
-        let i1 = (wrapped as usize) & TAPE_BUF_MASK;
-        let i0 = (i1 + TAPE_BUF_SIZE - 1) & TAPE_BUF_MASK;
-        let i2 = (i1 + 1) & TAPE_BUF_MASK;
-        let i3 = (i1 + 2) & TAPE_BUF_MASK;
-        let t = wrapped - (i1 as f32);
-
-        let y0 = self.buf[i0];
-        let y1 = self.buf[i1];
-        let y2 = self.buf[i2];
-        let y3 = self.buf[i3];
-
-        // Catmull-Rom cubic interpolation for smooth pitch glide & wow/flutter
-        let c0 = y1;
-        let c1 = 0.5 * (y2 - y0);
-        let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-        let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-        ((c3 * t + c2) * t + c1) * t + c0
-    }
-
-    #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        if self.bypassed && !self.trails {
-            return x;
+    pub fn set_trails(&mut self, trails: bool) {
+        self.trails = trails;
+        if !trails && self.bypass.is_bypassed() {
+            self.flush_when_dry = true;
         }
+    }
+}
 
-        // Smooth delay time for authentic tape speed pitch glide
-        self.smoothed_delay_samples = flush_denormal(
-            self.smoothed_delay_samples + (self.target_delay_samples - self.smoothed_delay_samples) * 0.0018,
-        );
+impl Effect for TapeDelay {
+    fn process_block(&mut self, buf: &mut [f32]) {
+        if self.is_idle() {
+            return;
+        }
+        let inv_sr = 1.0 / self.sample_rate;
+        let sr = self.sample_rate;
 
-        // Dual-LFO capstan Wow (0.7 Hz) + Flutter (5.3 Hz)
-        self.wow_phase = (self.wow_phase + 0.72 / self.sample_rate).fract();
-        self.flutter_phase = (self.flutter_phase + 5.3 / self.sample_rate).fract();
-        let wow = (2.0 * PI * self.wow_phase).sin();
-        let flutter = (2.0 * PI * self.flutter_phase).sin();
-        let mod_samples = (wow * 0.0032 + flutter * 0.0007) * self.sample_rate * self.wow_flutter;
+        for s in buf.iter_mut() {
+            let lvl = self.bypass.next_level();
+            let x = *s;
+            let age = self.age.next();
 
-        let primary_delay = self.smoothed_delay_samples + mod_samples;
-        let tap1 = self.read_cubic(primary_delay);
-
-        let raw_wet = match self.head_mode {
-            1 => {
-                // Multi-head: add 2/3 rhythmic tape head
-                let tap2 = self.read_cubic(primary_delay * 0.6667);
-                tap1 * 0.68 + tap2 * 0.55
+            if self.ctrl_count == 0 {
+                // Control-rate: age → HF cutoff (11 kHz … 1.6 kHz).
+                self.age_coeff = one_pole_coeff(11_000.0 - age * 9_400.0, sr);
+                self.ctrl_count = CTRL_PERIOD;
             }
-            _ => tap1,
-        };
+            self.ctrl_count -= 1;
 
-        // Tape Age: progressive HF rolloff (11kHz down to 1.6kHz) + subtle crinkle + bias saturation
-        let cutoff_hz = 11000.0 - self.tape_age * 9400.0;
-        let rc = 1.0 / (2.0 * PI * cutoff_hz);
-        let dt = 1.0 / self.sample_rate;
-        let lpf_coeff = dt / (rc + dt);
-        self.age_lpf_z1 = flush_denormal(self.age_lpf_z1 + lpf_coeff * (raw_wet - self.age_lpf_z1));
+            // Capstan wow + flutter + slow drift.
+            self.wow.tick(0.72 * inv_sr);
+            self.flutter.tick(5.3 * inv_sr);
+            let drift = self.drift.next();
+            let wf = self.wow_flutter.next();
+            let mod_samples = (self.wow.sine() * 0.0032 + self.flutter.sine() * 0.0007 + drift * 0.0010) * sr * wf;
 
-        let crinkle = self.next_crinkle() * 0.0015 * self.tape_age * raw_wet.abs().min(1.0);
-        let aged = (self.age_lpf_z1 * (1.0 + self.tape_age * 0.35) + crinkle).tanh();
+            let primary = self.delay.next() + mod_samples;
+            let tap1 = self.line.read_hermite(primary);
+            let t2 = self.tap2_gain.next();
+            let raw = if t2 > 0.0005 {
+                let tap2 = self.line.read_hermite(primary * 0.6667);
+                tap1 * (1.0 - t2 * 0.32) + tap2 * (0.55 * t2)
+            } else {
+                tap1
+            };
 
-        let feed_in = if self.bypassed { 0.0 } else { x };
-        let fb_gain = if self.head_mode == 2 {
-            // Sound-on-Sound mode: high retention loop with gentle tape wear
-            (0.80 + self.repeats * 0.19).min(0.985)
-        } else {
-            self.repeats
-        };
+            // Tape age: two-pole HF loss + amplitude-scaled crinkle + gentle saturation.
+            self.age_lp1 = flush_denormal(self.age_lp1 + self.age_coeff * (raw - self.age_lp1));
+            self.age_lp2 = flush_denormal(self.age_lp2 + self.age_coeff * (self.age_lp1 - self.age_lp2));
+            let crinkle = self.crinkle_rng.next_bipolar() * 0.0015 * age * raw.abs().min(1.0);
+            let aged = tanh_approx(self.age_lp2 * (1.0 + age * 0.35) + crinkle);
 
-        self.buf[self.write_idx] = flush_denormal((feed_in + aged * fb_gain).tanh());
-        self.write_idx = (self.write_idx + 1) & TAPE_BUF_MASK;
+            // Regeneration: low-cut, then record-head saturation (gain-matched tanh).
+            let repeats = self.repeats.next();
+            let fb_gain = if self.head_mode == 2 {
+                (0.80 + repeats * 0.19).min(0.985)
+            } else {
+                repeats
+            };
+            self.lowcut_z = flush_denormal(self.lowcut_z + self.lowcut_coeff * (aged - self.lowcut_z));
+            let fb = (aged - self.lowcut_z) * fb_gain;
+            let record = tanh_approx((x * lvl + fb) * RECORD_DRIVE) * (1.0 / RECORD_DRIVE);
+            self.line.push(flush_denormal(record));
+            self.bypass.track_wet(aged);
 
-        if self.bypassed {
-            x + aged * self.blend
-        } else {
-            x * (1.0 - self.blend * 0.5) + aged * self.blend
+            let wet_gain = if self.trails { 1.0 } else { lvl };
+            let blend = self.blend.next();
+            *s = x * (1.0 - blend * 0.5 * lvl) + aged * blend * wet_gain;
         }
+
+        if self.flush_when_dry && self.bypass.is_dry() {
+            self.reset();
+            self.flush_when_dry = false;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.clear();
+        self.age_lp1 = 0.0;
+        self.age_lp2 = 0.0;
+        self.lowcut_z = 0.0;
+        self.bypass.mark_silent();
+    }
+
+    fn set_bypassed(&mut self, bypassed: bool) {
+        self.bypass.set_bypassed(bypassed);
+        self.flush_when_dry = bypassed && !self.trails;
+    }
+
+    fn is_bypassed(&self) -> bool {
+        self.bypass.is_bypassed()
+    }
+
+    fn set_param(&mut self, param: u8, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            P_HEAD => self.set_head_mode(value.round().max(0.0) as u8),
+            P_TIME => self.set_time_ms(value),
+            P_REPEATS => self.set_repeats(value),
+            P_WOW => self.set_wow_flutter(value),
+            P_AGE => self.set_tape_age(value),
+            P_BLEND => self.set_blend(value),
+            P_TRAILS => self.set_trails(value >= 0.5),
+            _ => {}
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.bypass.is_idle() || (!self.trails && self.bypass.is_dry())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_infinite_sound_on_sound_loop_stays_bounded() {
+        let sr = 48_000.0;
+        let mut t = TapeDelay::new(sr);
+        t.set_bypassed(false);
+        t.set_head_mode(2);
+        t.set_repeats(0.96);
+        t.set_time_ms(120.0);
+        t.set_blend(1.0);
+        for n in 0..100 {
+            let mut buf: Vec<f32> = (0..1024).map(|i| if n < 5 { 0.8 * ((n * 1024 + i) as f32 * 0.07).sin() } else { 0.0 }).collect();
+            t.process_block(&mut buf);
+            assert!(buf.iter().all(|v| v.is_finite() && v.abs() < 1.6));
+        }
+    }
+
+    #[test]
+    fn time_knob_change_never_jumps_the_output() {
+        let sr = 48_000.0;
+        let mut t = TapeDelay::new(sr);
+        t.set_bypassed(false);
+        t.set_blend(1.0);
+        t.set_wow_flutter(0.0);
+        let mut prev = 0.0_f32;
+        let mut max_jump = 0.0_f32;
+        for n in 0..300 {
+            if n == 100 {
+                t.set_time_ms(900.0);
+            }
+            let mut buf: Vec<f32> = (0..256).map(|i| 0.4 * (((n * 256 + i) as f32) * 0.03).sin()).collect();
+            t.process_block(&mut buf);
+            for &v in &buf {
+                max_jump = max_jump.max((v - prev).abs());
+                prev = v;
+            }
+        }
+        assert!(max_jump < 0.6, "max jump {max_jump}");
     }
 }

@@ -1,4 +1,24 @@
 import { ChainOrder13, EffectIdNum, RigPreset } from './presets';
+import schema from './dsp-schema.json';
+
+interface SchemaParam {
+  name: string;
+  id: number;
+}
+
+/** name -> [effectId, paramId] for the generic `dsp_set_param` entry point. */
+function buildParamMap(): Record<string, [number, number]> {
+  const map: Record<string, [number, number]> = {};
+  const add = (effectId: number, params: SchemaParam[]) => {
+    for (const p of params) map[p.name] = [effectId, p.id];
+  };
+  add(schema.engine.id, schema.engine.params);
+  for (const fx of schema.effects) add(fx.id, fx.params);
+  return map;
+}
+
+const PARAM_MAP = buildParamMap();
+const EFFECT_COUNT = schema.effects.length;
 
 export interface LooperTrackTelemetry {
   state: number;
@@ -74,7 +94,7 @@ export class DspEngineClient {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [2],
-      processorOptions: { wasmBytes },
+      processorOptions: { wasmBytes, paramMap: PARAM_MAP },
     });
 
     worklet.port.onmessage = (event) => {
@@ -316,7 +336,13 @@ export class DspEngineClient {
   }
 
   setChainOrder(order: ChainOrder13): void {
-    this.worklet?.port.postMessage({ type: 'chain-order', order });
+    // Presets only know the effects that existed when they were saved; append any newer
+    // effects (in id order) so the engine always receives a full permutation.
+    const full: number[] = [...order];
+    for (let id = 0; id < EFFECT_COUNT; id++) {
+      if (!full.includes(id)) full.push(id);
+    }
+    this.worklet?.port.postMessage({ type: 'chain-order', order: full });
   }
 
   setEffectBypass(effectId: EffectIdNum, bypassed: boolean): void {

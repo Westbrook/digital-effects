@@ -1,66 +1,116 @@
-//! Red Panda Particle 1-inspired Granular Delay & Pitch Shifter.
-//! Allocation-free fixed circular buffer + 8-grain overlap-add engine.
+//! Granular delay / pitch shifter in the spirit of the Red Panda Particle 1.
+//!
+//! An 8-voice overlap-add grain engine reading a circular capture buffer.
+//!
+//! Compared with the first version:
+//! * the buffer is sized from the sample rate (it is ~2.7 s at any rate, not 2.7 s at 48 kHz only);
+//! * grains use Hermite interpolation and a `sin²` window driven by a phase accumulator (no `cos`
+//!   per grain per sample);
+//! * every grain is *geometrically constrained* so it can never overrun the write head (pitch-up
+//!   grains used to cross it and click), including while frozen;
+//! * overlapping grains are gain-normalised so density no longer changes loudness;
+//! * Freeze really freezes: the write head stops and grains loop the captured audio.
 
-use core::f32::consts::PI;
-use crate::conditioning::flush_denormal;
+use super::{Effect, ParamSpec};
+use crate::dsp::math::{fast_exp2, fast_sin_2pi, flush_denormal, hermite, next_pow2, soft_clip, XorShift32};
+use crate::dsp::{BypassFader, Smoother};
 
-const GRANULAR_BUF_SIZE: usize = 131_072; // ~2.73s @ 48 kHz (power of 2)
-const GRANULAR_BUF_MASK: usize = GRANULAR_BUF_SIZE - 1;
+const P_MODE: u8 = 0;
+const P_BLEND: u8 = 1;
+const P_FEEDBACK: u8 = 2;
+const P_DELAY_PITCH: u8 = 3;
+const P_PARAM: u8 = 4;
+const P_CHOP: u8 = 5;
+const P_FREEZE: u8 = 6;
+const P_TRAILS: u8 = 7;
+
+pub const PARAMS: &[ParamSpec] = &[
+    ParamSpec::choice("granularMode", P_MODE, 7, 0),
+    ParamSpec::float("granularBlend", P_BLEND, 0.0, 1.0, 0.5),
+    ParamSpec::float("granularFeedback", P_FEEDBACK, 0.0, 0.95, 0.4),
+    ParamSpec::float("granularDelayPitch", P_DELAY_PITCH, 0.0, 1.0, 0.35),
+    ParamSpec::float("granularParam", P_PARAM, 0.0, 1.0, 0.5),
+    ParamSpec::float("granularChop", P_CHOP, 0.0, 1.0, 0.35),
+    ParamSpec::boolean("granularFreeze", P_FREEZE, false),
+    ParamSpec::boolean("granularTrails", P_TRAILS, true),
+];
+
 const MAX_GRAINS: usize = 8;
+/// Longest nominal delay (2.2 s) + longest grain (0.36 s) + headroom.
+const BUFFER_SECONDS: f32 = 2.7;
+const MIN_DIST: f32 = 4.0;
+const FADE_SAMPLES: f32 = 192.0;
 
-#[derive(Copy, Clone, Default)]
+#[derive(Copy, Clone)]
 struct Grain {
     active: bool,
-    read_pos: f32,
+    pos: f64,
     rate: f32,
-    age: usize,
-    len: usize,
+    phase: f32,
+    phase_inc: f32,
+    fade: f32,
+    fading: bool,
+}
+
+impl Grain {
+    const IDLE: Grain = Grain { active: false, pos: 0.0, rate: 1.0, phase: 0.0, phase_inc: 0.0, fade: 1.0, fading: false };
 }
 
 pub struct GranularDelay {
     sample_rate: f32,
     buf: Box<[f32]>,
+    mask: usize,
     write_idx: usize,
+    filled: usize,
     grains: [Grain; MAX_GRAINS],
-    samples_until_next_grain: usize,
+    until_next_grain: u32,
     lfo_phase: f32,
-    rng_state: u32,
+    rng: XorShift32,
     env: f32,
+    env_coeff: f32,
     auto_frozen: bool,
+    was_frozen: bool,
+    norm: Smoother,
 
-    // Parameters
-    mode: u8,         // 0..7 (5 delay modes, 3 pitch modes)
-    blend: f32,       // 0.0..1.0
-    feedback: f32,    // 0.0..0.95
-    delay_pitch: f32, // 0.0..1.0 normalized
-    param: f32,       // 0.0..1.0 mode-specific
-    chop: f32,        // 0.0..1.0 (<=0.5 grain size, >0.5 auto-freeze threshold)
+    mode: u8,
+    blend: Smoother,
+    feedback: Smoother,
+    delay_pitch: f32,
+    param: f32,
+    chop: f32,
     pub freeze: bool,
     pub trails: bool,
-    pub bypassed: bool,
+    bypass: BypassFader,
 }
 
 impl GranularDelay {
     pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let size = next_pow2((BUFFER_SECONDS * sr) as usize);
         Self {
-            sample_rate: sample_rate.max(8000.0),
-            buf: vec![0.0; GRANULAR_BUF_SIZE].into_boxed_slice(),
+            sample_rate: sr,
+            buf: vec![0.0; size].into_boxed_slice(),
+            mask: size - 1,
             write_idx: 0,
-            grains: [Grain::default(); MAX_GRAINS],
-            samples_until_next_grain: 0,
+            filled: 0,
+            grains: [Grain::IDLE; MAX_GRAINS],
+            until_next_grain: 0,
             lfo_phase: 0.0,
-            rng_state: 0x1234_5678,
+            rng: XorShift32(0x1234_5678),
             env: 0.0,
+            env_coeff: 1.0 - (-1.0 / (0.010 * sr)).exp(),
             auto_frozen: false,
+            was_frozen: false,
+            norm: Smoother::new(0.7, 40.0, sr),
             mode: 0,
-            blend: 0.5,
-            feedback: 0.4,
+            blend: Smoother::new(0.5, 15.0, sr),
+            feedback: Smoother::new(0.4, 25.0, sr),
             delay_pitch: 0.35,
             param: 0.5,
             chop: 0.35,
             freeze: false,
             trails: true,
-            bypassed: true,
+            bypass: BypassFader::new(sr, 8.0, size),
         }
     }
 
@@ -69,18 +119,18 @@ impl GranularDelay {
     }
 
     pub fn set_blend(&mut self, blend: f32) {
-        self.blend = blend.clamp(0.0, 1.0);
+        self.blend.set_target(blend.clamp(0.0, 1.0));
     }
 
     pub fn set_feedback(&mut self, fb: f32) {
-        self.feedback = fb.clamp(0.0, 0.95);
+        self.feedback.set_target(fb.clamp(0.0, 0.95));
     }
 
     pub fn set_delay_pitch(&mut self, val: f32) {
         self.delay_pitch = val.clamp(0.0, 1.0);
     }
 
-    pub fn set_param(&mut self, val: f32) {
+    pub fn set_knob(&mut self, val: f32) {
         self.param = val.clamp(0.0, 1.0);
     }
 
@@ -95,207 +145,383 @@ impl GranularDelay {
         self.freeze = freeze;
     }
 
-    pub fn reset(&mut self) {
-        self.buf.fill(0.0);
-        self.write_idx = 0;
-        for g in &mut self.grains {
-            g.active = false;
-        }
-        self.samples_until_next_grain = 0;
-        self.env = 0.0;
-        self.auto_frozen = false;
-        self.freeze = false;
+    pub fn set_trails(&mut self, trails: bool) {
+        self.trails = trails;
     }
 
     #[inline(always)]
-    fn next_rand(&mut self) -> f32 {
-        let mut x = self.rng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng_state = x;
-        (x as f32) / (u32::MAX as f32)
+    fn read_hermite_at(&self, pos: f64) -> f32 {
+        let i = pos as usize; // pos is always in [0, len)
+        let t = (pos - i as f64) as f32;
+        let m = self.mask;
+        hermite(
+            self.buf[(i.wrapping_sub(1)) & m],
+            self.buf[i & m],
+            self.buf[(i + 1) & m],
+            self.buf[(i + 2) & m],
+            t,
+        )
     }
 
-    #[inline(always)]
-    fn read_linear(&self, pos: f32) -> f32 {
-        let wrapped = pos.rem_euclid(GRANULAR_BUF_SIZE as f32);
-        let i0 = (wrapped as usize) & GRANULAR_BUF_MASK;
-        let i1 = (i0 + 1) & GRANULAR_BUF_MASK;
-        let frac = wrapped - (i0 as f32);
-        let s0 = self.buf[i0];
-        let s1 = self.buf[i1];
-        s0 + (s1 - s0) * frac
-    }
-
-    fn spawn_grain(&mut self) {
-        let slot = match self.grains.iter().position(|g| !g.active) {
-            Some(i) => i,
-            None => 0,
+    fn spawn_grain(&mut self, frozen: bool) {
+        let sr = self.sample_rate;
+        let k = sr / 48_000.0;
+        let Some(slot) = self.grains.iter().position(|g| !g.active) else {
+            self.until_next_grain = (96.0 * k) as u32;
+            return;
         };
+        let n = self.buf.len() as f32;
 
-        // Chop below 0.5 controls grain size (35ms..360ms); above 0.5 keeps compact repeat slices
-        let grain_ms = if self.chop <= 0.5 {
-            35.0 + (self.chop * 2.0) * 325.0
-        } else {
-            60.0 + (1.0 - self.chop) * 200.0
-        };
-        let grain_len = ((grain_ms * 0.001 * self.sample_rate) as usize).clamp(256, 24_000);
+        // Chop ≤ 0.5 sets grain size (35–360 ms); above 0.5 keeps compact repeat slices.
+        let grain_ms = if self.chop <= 0.5 { 35.0 + (self.chop * 2.0) * 325.0 } else { 60.0 + (1.0 - self.chop) * 200.0 };
+        let mut len = (grain_ms * 0.001 * sr).clamp(256.0 * k, 24_000.0 * k);
 
         let is_pitch_mode = self.mode >= 5;
-        let lfo_val = (2.0 * PI * self.lfo_phase).sin();
+        let lfo = fast_sin_2pi(self.lfo_phase);
+        let base_delay = if is_pitch_mode { 0.035 * sr } else { (0.020 + self.delay_pitch * 2.180) * sr };
 
-        let base_delay_samples = if is_pitch_mode {
-            // Pitch modes use tight initial delay
-            0.035 * self.sample_rate
-        } else {
-            // Delay modes: 20ms .. 2200ms
-            (0.020 + self.delay_pitch * 2.180) * self.sample_rate
-        };
-
-        let mut delay_samples = base_delay_samples;
+        let mut delay = base_delay;
         let mut rate = 1.0_f32;
-        let density_factor: f32;
-
+        let density: f32;
         match self.mode {
-            0 => {
-                // Delay + Density: Param sets grain onset density
-                density_factor = 0.25 + self.param * 0.70;
-            }
+            0 => density = 0.25 + self.param * 0.70,
             1 => {
-                // Delay + LFO (time stretch / scrub)
-                delay_samples = (base_delay_samples * (1.0 + lfo_val * 0.35 * self.param))
-                    .clamp(128.0, (GRANULAR_BUF_SIZE - 1024) as f32);
-                density_factor = 0.45;
+                delay = base_delay * (1.0 + lfo * 0.35 * self.param);
+                density = 0.45;
             }
             2 => {
-                // Delay + Reverse: Param sets probability of reverse grain
-                if self.next_rand() < self.param {
+                if self.rng.next_unit() < self.param {
                     rate = -1.0;
                 }
-                density_factor = 0.45;
+                density = 0.45;
             }
             3 => {
-                // Delay + Random Pitch: Param sets max pitch jump (+/- 12 semitones)
-                let semi = (self.next_rand() * 2.0 - 1.0) * 12.0 * self.param;
-                rate = 2.0_f32.powf(semi / 12.0);
-                density_factor = 0.45;
+                let semi = (self.rng.next_unit() * 2.0 - 1.0) * 12.0 * self.param;
+                rate = fast_exp2(semi / 12.0);
+                density = 0.45;
             }
             4 => {
-                // Delay + Random: Param sets time scatter around max delay
-                let scatter = self.next_rand() * self.param * base_delay_samples;
-                delay_samples = (base_delay_samples - scatter).max(128.0);
-                density_factor = 0.40;
+                let scatter = self.rng.next_unit() * self.param * base_delay;
+                delay = base_delay - scatter;
+                density = 0.40;
             }
             5 => {
-                // Pitch + Detune: delay_pitch = base shift, Param = random detune
                 let base_semi = (self.delay_pitch * 2.0 - 1.0) * 12.0;
-                let detune = (self.next_rand() * 2.0 - 1.0) * 1.5 * self.param;
-                rate = 2.0_f32.powf((base_semi + detune) / 12.0);
-                density_factor = 0.50;
+                let detune = (self.rng.next_unit() * 2.0 - 1.0) * 1.5 * self.param;
+                rate = fast_exp2((base_semi + detune) / 12.0);
+                density = 0.50;
             }
             6 => {
-                // Pitch + LFO: delay_pitch = sweep range, Param = LFO speed
-                let sweep_semi = (self.delay_pitch * 2.0 - 1.0) * 12.0 * lfo_val;
-                rate = 2.0_f32.powf(sweep_semi / 12.0);
-                density_factor = 0.50;
+                let sweep = (self.delay_pitch * 2.0 - 1.0) * 12.0 * lfo;
+                rate = fast_exp2(sweep / 12.0);
+                density = 0.50;
             }
             _ => {
-                // Pitch + Density: fixed pitch shift, Param = grain density
                 let base_semi = (self.delay_pitch * 2.0 - 1.0) * 12.0;
-                rate = 2.0_f32.powf(base_semi / 12.0);
-                density_factor = 0.20 + self.param * 0.75;
+                rate = fast_exp2(base_semi / 12.0);
+                density = 0.20 + self.param * 0.75;
             }
         }
 
-        let start_pos = (self.write_idx as f32) - delay_samples;
-        self.grains[slot] = Grain {
-            active: true,
-            read_pos: start_pos,
-            rate,
-            age: 0,
-            len: grain_len,
-        };
+        // Geometry: distance behind the write head must stay within [MIN_DIST, max_dist] for the
+        // grain's whole life. While recording the head advances 1/sample, frozen it does not.
+        let closing = if frozen { rate } else { rate - 1.0 };
+        let max_dist = if frozen { self.filled as f32 } else { n } - 8.0;
+        if max_dist < 512.0 * k {
+            self.until_next_grain = (256.0 * k) as u32;
+            return;
+        }
+        let mut dist = delay.clamp(MIN_DIST, max_dist);
+        if closing > 1.0e-4 {
+            dist = dist.max(MIN_DIST + len * closing).min(max_dist);
+            len = len.min((dist - MIN_DIST) / closing);
+        } else if closing < -1.0e-4 {
+            len = len.min((max_dist - dist) / -closing);
+        }
+        if len < 64.0 * k {
+            self.until_next_grain = (128.0 * k) as u32;
+            return;
+        }
 
-        // Inter-onset interval (smaller = denser overlapping grains)
-        let interval = ((grain_len as f32) * (1.0 - density_factor * 0.72)) as usize;
-        self.samples_until_next_grain = interval.max(96);
+        let pos = (self.write_idx as f64 - dist as f64).rem_euclid(n as f64);
+        self.grains[slot] = Grain { active: true, pos, rate, phase: 0.0, phase_inc: 1.0 / len, fade: 1.0, fading: false };
+
+        let interval = len * (1.0 - density * 0.72);
+        self.until_next_grain = interval.max(96.0 * k) as u32;
+        // Equal-power-ish normalisation of the expected overlap (Hann at 50% overlap sums to 1).
+        let overlap = 0.5 * len / interval.max(1.0);
+        self.norm.set_target(0.8 / overlap.max(0.7).sqrt());
     }
+}
 
-    #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        // Envelope follower for Chop > 0.5 auto-freeze
-        let abs_x = x.abs();
-        self.env = flush_denormal(self.env * 0.995 + abs_x * 0.005);
-        if self.chop > 0.52 {
-            let thresh = 0.005 + (1.0 - self.chop) * 0.15;
-            self.auto_frozen = self.env < thresh;
-        } else {
-            self.auto_frozen = false;
+impl Effect for GranularDelay {
+    fn process_block(&mut self, buf: &mut [f32]) {
+        if self.bypass.is_idle() {
+            return;
         }
+        let n = self.buf.len();
+        let nf = n as f64;
 
-        let is_frozen = self.freeze || self.auto_frozen;
-
-        // LFO update (faster in Pitch+LFO mode)
-        let lfo_hz = if self.mode == 6 {
-            0.2 + self.param * 6.0
-        } else {
-            0.15 + self.param * 2.0
-        };
-        self.lfo_phase = (self.lfo_phase + lfo_hz / self.sample_rate).fract();
-
-        if self.bypassed && !self.trails {
-            // Always listen into circular buffer so Freeze captures recent audio
-            if !is_frozen {
-                self.buf[self.write_idx] = x;
-                self.write_idx = (self.write_idx + 1) & GRANULAR_BUF_MASK;
-            }
-            return x;
-        }
-
-        if self.samples_until_next_grain == 0 {
-            self.spawn_grain();
-        } else {
-            self.samples_until_next_grain -= 1;
-        }
-
-        let mut wet = 0.0_f32;
-        for g in &mut self.grains {
-            if !g.active {
-                continue;
-            }
-            let pos = g.read_pos.rem_euclid(GRANULAR_BUF_SIZE as f32);
-            let i0 = (pos as usize) & GRANULAR_BUF_MASK;
-            let i1 = (i0 + 1) & GRANULAR_BUF_MASK;
-            let frac = pos - (i0 as f32);
-            let sample = self.buf[i0] + (self.buf[i1] - self.buf[i0]) * frac;
-
-            let win = 0.5 * (1.0 - (2.0 * PI * (g.age as f32) / (g.len as f32)).cos());
-            wet += sample * win;
-
-            g.read_pos += g.rate;
-            g.age += 1;
-            if g.age >= g.len {
+        // Bypassed without trails: nothing audible, but keep listening so Freeze can capture.
+        if self.bypass.is_dry() && !self.trails {
+            for g in self.grains.iter_mut() {
                 g.active = false;
             }
+            if !(self.freeze) {
+                for &x in buf.iter() {
+                    self.buf[self.write_idx] = x;
+                    self.write_idx = (self.write_idx + 1) & self.mask;
+                }
+                self.filled = (self.filled + buf.len()).min(n);
+            }
+            return;
         }
 
-        // Soft saturation on feedback path
-        let wet_norm = (wet * 0.65).tanh();
+        for s in buf.iter_mut() {
+            let lvl = self.bypass.next_level();
+            let x = *s;
 
-        if !is_frozen {
-            let feed_in = if self.bypassed { 0.0 } else { x };
-            self.buf[self.write_idx] = flush_denormal((feed_in + wet_norm * self.feedback).tanh());
-            self.write_idx = (self.write_idx + 1) & GRANULAR_BUF_MASK;
-        } else if self.mode < 5 {
-            // V1-style delay freeze: allow delay_pitch knob to scrub/recycle frozen buffer
-            let _ = self.read_linear(self.write_idx as f32);
-        }
+            // Envelope follower for Chop > 0.5 auto-freeze (with hysteresis).
+            self.env = flush_denormal(self.env + self.env_coeff * (x.abs() - self.env));
+            if self.chop > 0.52 {
+                let thresh = 0.005 + (1.0 - self.chop) * 0.15;
+                if self.env < thresh {
+                    self.auto_frozen = true;
+                } else if self.env > thresh * 1.5 {
+                    self.auto_frozen = false;
+                }
+            } else {
+                self.auto_frozen = false;
+            }
+            let frozen = self.freeze || self.auto_frozen;
+            if frozen != self.was_frozen {
+                // In-flight grains were planned against the other head motion; fade them out.
+                for g in self.grains.iter_mut() {
+                    g.fading = true;
+                }
+                self.was_frozen = frozen;
+            }
 
-        if self.bypassed {
-            x + wet_norm * self.blend
-        } else {
-            x * (1.0 - self.blend) + wet_norm * self.blend
+            let lfo_hz = if self.mode == 6 { 0.2 + self.param * 6.0 } else { 0.15 + self.param * 2.0 };
+            self.lfo_phase += lfo_hz / self.sample_rate;
+            self.lfo_phase -= self.lfo_phase.floor();
+
+            if self.until_next_grain == 0 {
+                self.spawn_grain(frozen);
+            } else {
+                self.until_next_grain -= 1;
+            }
+
+            let head = self.write_idx as f64;
+            let mut wet = 0.0_f32;
+            for gi in 0..MAX_GRAINS {
+                let g = self.grains[gi];
+                if !g.active {
+                    continue;
+                }
+                let mut dd = head - g.pos;
+                if dd < 0.0 {
+                    dd += nf;
+                }
+                if dd < 3.0 || dd > nf - 4.0 {
+                    self.grains[gi].active = false;
+                    continue;
+                }
+                let sample = self.read_hermite_at(g.pos);
+                let w = fast_sin_2pi(0.5 * g.phase);
+                wet += sample * w * w * g.fade;
+
+                let gm = &mut self.grains[gi];
+                gm.pos += gm.rate as f64;
+                if gm.pos >= nf {
+                    gm.pos -= nf;
+                } else if gm.pos < 0.0 {
+                    gm.pos += nf;
+                }
+                gm.phase += gm.phase_inc;
+                if gm.fading {
+                    gm.fade -= 1.0 / FADE_SAMPLES;
+                    if gm.fade <= 0.0 {
+                        gm.active = false;
+                    }
+                }
+                if gm.phase >= 1.0 {
+                    gm.active = false;
+                }
+            }
+
+            let wet = flush_denormal(wet * self.norm.next());
+            self.bypass.track_wet(wet);
+
+            if !frozen {
+                let feed = x * lvl + wet * self.feedback.next();
+                self.buf[self.write_idx] = flush_denormal(soft_clip(feed));
+                self.write_idx = (self.write_idx + 1) & self.mask;
+                if self.filled < n {
+                    self.filled += 1;
+                }
+            }
+
+            let blend = self.blend.next();
+            let wet_gain = if self.trails { 1.0 } else { lvl };
+            *s = x * (1.0 - blend * lvl) + wet * blend * wet_gain;
         }
+    }
+
+    fn reset(&mut self) {
+        self.buf.fill(0.0);
+        self.write_idx = 0;
+        self.filled = 0;
+        for g in self.grains.iter_mut() {
+            g.active = false;
+        }
+        self.until_next_grain = 0;
+        self.env = 0.0;
+        self.auto_frozen = false;
+        self.was_frozen = false;
+        self.freeze = false;
+        self.bypass.mark_silent();
+    }
+
+    fn set_bypassed(&mut self, bypassed: bool) {
+        self.bypass.set_bypassed(bypassed);
+    }
+
+    fn is_bypassed(&self) -> bool {
+        self.bypass.is_bypassed()
+    }
+
+    fn set_param(&mut self, param: u8, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            P_MODE => self.set_mode(value.round().clamp(0.0, 7.0) as u8),
+            P_BLEND => self.set_blend(value),
+            P_FEEDBACK => self.set_feedback(value),
+            P_DELAY_PITCH => self.set_delay_pitch(value),
+            P_PARAM => self.set_knob(value),
+            P_CHOP => self.set_chop(value),
+            P_FREEZE => self.set_freeze(value >= 0.5),
+            P_TRAILS => self.set_trails(value >= 0.5),
+            _ => {}
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.bypass.is_idle()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(sr: f32, n: usize, offset: usize) -> Vec<f32> {
+        (0..n).map(|i| 0.4 * ((i + offset) as f32 * 2.0 * core::f32::consts::PI * 220.0 / sr).sin()).collect()
+    }
+
+    fn max_step(v: &[f32]) -> f32 {
+        v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn every_mode_is_finite_bounded_and_click_free_at_extremes() {
+        for &sr in &[44_100.0_f32, 48_000.0, 96_000.0] {
+            for mode in 0..8u8 {
+                for &dp in &[0.0_f32, 1.0] {
+                    let mut g = GranularDelay::new(sr);
+                    g.set_bypassed(false);
+                    g.set_mode(mode);
+                    g.set_blend(1.0);
+                    // Without feedback so the step check measures grain joins, not pitch-feedback
+                    // build-up (which is intentionally bright); feedback is covered below.
+                    g.set_feedback(0.0);
+                    g.set_delay_pitch(dp);
+                    g.set_knob(1.0);
+                    let mut off = 0;
+                    let mut worst = 0.0_f32;
+                    let mut worst_at = 0usize;
+                    for _ in 0..(sr as usize * 3 / 128) {
+                        let mut b = tone(sr, 128, off);
+                        off += 128;
+                        g.process_block(&mut b);
+                        assert!(b.iter().all(|v| v.is_finite() && v.abs() < 2.0), "mode {mode} sr {sr}");
+                        let st = max_step(&b);
+                        if st > worst {
+                            worst = st;
+                            worst_at = off;
+                        }
+                    }
+                    let _ = worst_at;
+                    // A pure 220 Hz tone at 0.4 amplitude has max step ≈ 0.012; allow plenty of
+                    // headroom for grain superposition but catch true discontinuities.
+                    assert!(worst < 0.5, "mode {mode} sr {sr} dp {dp}: step {worst} at {worst_at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn maximum_feedback_stays_bounded_in_every_mode() {
+        for mode in 0..8u8 {
+            let sr = 48_000.0;
+            let mut g = GranularDelay::new(sr);
+            g.set_bypassed(false);
+            g.set_mode(mode);
+            g.set_blend(1.0);
+            g.set_feedback(0.95);
+            g.set_delay_pitch(1.0);
+            g.set_knob(1.0);
+            let mut off = 0;
+            for _ in 0..(sr as usize * 6 / 128) {
+                let mut b = tone(sr, 128, off);
+                off += 128;
+                g.process_block(&mut b);
+                assert!(b.iter().all(|v| v.is_finite() && v.abs() < 3.0), "mode {mode}");
+            }
+        }
+    }
+
+    #[test]
+    fn freeze_sustains_after_input_stops() {
+        let sr = 48_000.0;
+        let mut g = GranularDelay::new(sr);
+        g.set_bypassed(false);
+        g.set_mode(5);
+        g.set_delay_pitch(0.5);
+        g.set_blend(1.0);
+        g.set_feedback(0.0);
+        let mut off = 0;
+        for _ in 0..200 {
+            let mut b = tone(sr, 128, off);
+            off += 128;
+            g.process_block(&mut b);
+        }
+        g.set_freeze(true);
+        let mut e = 0.0_f32;
+        for _ in 0..400 {
+            let mut b = vec![0.0_f32; 128];
+            g.process_block(&mut b);
+            assert!(b.iter().all(|v| v.is_finite()));
+            e = b.iter().map(|v| v * v).sum::<f32>();
+        }
+        assert!(e > 0.01, "frozen output energy {e}");
+    }
+
+    #[test]
+    fn reset_silences_everything() {
+        let sr = 48_000.0;
+        let mut g = GranularDelay::new(sr);
+        g.set_bypassed(false);
+        g.set_blend(1.0);
+        for k in 0..100 {
+            let mut b = tone(sr, 128, k * 128);
+            g.process_block(&mut b);
+        }
+        g.reset();
+        let mut b = vec![0.0_f32; 4096];
+        g.process_block(&mut b);
+        assert!(b.iter().all(|v| v.abs() < 1e-6));
     }
 }

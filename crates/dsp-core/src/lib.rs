@@ -1,36 +1,68 @@
 //! `dsp-core`: Real-time safe Rust DSP engine for live trombone effects.
 //! Designed to run identically inside a WebAssembly `AudioWorklet` and native `CoreAudio`/`cpal`.
+//!
+//! Signal flow: input trim → high-pass → noise gate → reorderable effect chain → output gain →
+//! look-ahead safety limiter. Each effect processes the whole block in place and is skipped when
+//! it reports itself idle, so a disabled effect costs (almost) nothing.
+//!
+//! * Effects are registered once in [`effects`] (see the checklist there).
+//! * The WASM surface is small and generic: `dsp_set_param`, `dsp_set_effect_bypass`,
+//!   `dsp_clear_effect`, `dsp_commit_chain_order`; the web client learns parameter names from the
+//!   generated `dsp-schema.json`, so new effects need no ABI or worklet changes.
 
 pub mod conditioning;
+pub mod dsp;
 pub mod effects;
 
-use conditioning::{db_to_linear, flush_denormal, HighPassFilter, NoiseGate, SafetyLimiter};
+use conditioning::{db_to_linear, HighPassFilter, NoiseGate, SafetyLimiter};
+use dsp::Smoother;
+pub use effects::{Effect, EffectId, EffectSpec, ParamKind, ParamSpec, EFFECT_SPECS, NUM_EFFECTS};
 use effects::{
     compressor::Compressor, delay::Delay, drive_synth::DriveSynth, granular::GranularDelay,
     looper::Looper, modulation::Modulation, parametric_eq::ParametricEq,
     pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod, spatial_h9::SpatialH9,
-    tape_delay::TapeDelay, tone_eq::ToneEq, EffectId,
+    tape_delay::TapeDelay, tone_eq::ToneEq,
 };
 
 pub const MAX_BLOCK_SIZE: usize = 1024;
-pub const NUM_EFFECTS: usize = 13;
 
-/// Phase 6 complete ME-50 + Particle 1 + El Capistan + Eventide H9 + Looper + Parametric EQ DSP engine:
-/// Input Conditioning -> Reorderable 13-Slot Chain -> Safety Limiter.
+/// Pseudo effect id used by [`DspEngine::set_param`] for engine-level (non-effect) parameters.
+pub const ENGINE_EFFECT_ID: u8 = 255;
+
+pub mod engine_param {
+    pub const INPUT_TRIM_DB: u8 = 0;
+    pub const OUTPUT_GAIN_DB: u8 = 1;
+    pub const HPF_HZ: u8 = 2;
+    pub const GATE_THRESHOLD_DB: u8 = 3;
+    pub const GATE_ENABLED: u8 = 4;
+    pub const BYPASS: u8 = 5;
+    pub const PANIC_MUTE: u8 = 6;
+}
+
+/// Engine-level parameters (exported to the schema under the pseudo effect id 255).
+pub const ENGINE_PARAMS: &[ParamSpec] = &[
+    ParamSpec::float("inputTrimDb", engine_param::INPUT_TRIM_DB, -24.0, 24.0, 0.0),
+    ParamSpec::float("outputGainDb", engine_param::OUTPUT_GAIN_DB, -60.0, 12.0, 0.0),
+    ParamSpec::float("hpfHz", engine_param::HPF_HZ, 20.0, 300.0, 50.0),
+    ParamSpec::float("gateThresholdDb", engine_param::GATE_THRESHOLD_DB, -90.0, -6.0, -55.0),
+    ParamSpec::boolean("gateEnabled", engine_param::GATE_ENABLED, true),
+    ParamSpec::boolean("bypass", engine_param::BYPASS, false),
+    ParamSpec::boolean("panicMute", engine_param::PANIC_MUTE, false),
+];
+
+/// Input conditioning → reorderable effect chain → safety limiter.
 pub struct DspEngine {
     sample_rate: f32,
-    input_trim: f32,
-    target_input_trim: f32,
-    output_gain: f32,
-    target_output_gain: f32,
+    input_trim: Smoother,
+    output_gain: Smoother,
     hpf: HighPassFilter,
     gate: NoiseGate,
     gate_enabled: bool,
     limiter: SafetyLimiter,
     bypass_all: bool,
     panic_mute: bool,
+    work: Box<[f32]>,
 
-    // Reorderable 13-slot effect chain
     pub chain_order: [EffectId; NUM_EFFECTS],
     pub compressor: Compressor,
     pub tone_eq: ToneEq,
@@ -58,33 +90,37 @@ pub struct DspEngine {
 impl DspEngine {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8000.0);
+        let mut chain_order = [EffectId::Compressor; NUM_EFFECTS];
+        let default_order = [
+            EffectId::Compressor,
+            EffectId::ToneEq,
+            EffectId::ParametricEq,
+            EffectId::PitchOctave,
+            EffectId::DriveSynth,
+            EffectId::RingMod,
+            EffectId::Modulation,
+            EffectId::Delay,
+            EffectId::TapeDelay,
+            EffectId::Granular,
+            EffectId::Reverb,
+            EffectId::SpatialH9,
+            EffectId::Looper,
+        ];
+        for (slot, id) in chain_order.iter_mut().zip(default_order.iter()) {
+            *slot = *id;
+        }
         Self {
             sample_rate: sr,
-            input_trim: 1.0,
-            target_input_trim: 1.0,
-            output_gain: 1.0,
-            target_output_gain: 1.0,
+            input_trim: Smoother::new(1.0, 5.0, sr),
+            output_gain: Smoother::new(1.0, 5.0, sr),
             hpf: HighPassFilter::new(sr, 50.0),
             gate: NoiseGate::new(sr),
             gate_enabled: true,
             limiter: SafetyLimiter::new(sr),
             bypass_all: false,
             panic_mute: false,
-            chain_order: [
-                EffectId::Compressor,
-                EffectId::ToneEq,
-                EffectId::ParametricEq,
-                EffectId::PitchOctave,
-                EffectId::DriveSynth,
-                EffectId::RingMod,
-                EffectId::Modulation,
-                EffectId::Delay,
-                EffectId::TapeDelay,
-                EffectId::Granular,
-                EffectId::Reverb,
-                EffectId::SpatialH9,
-                EffectId::Looper,
-            ],
+            work: vec![0.0; MAX_BLOCK_SIZE].into_boxed_slice(),
+            chain_order,
             compressor: Compressor::new(sr),
             tone_eq: ToneEq::new(sr),
             parametric_eq: ParametricEq::new(sr),
@@ -107,12 +143,56 @@ impl DspEngine {
         }
     }
 
+    /// The single place that maps an [`EffectId`] to its concrete effect.
+    pub fn effect_mut(&mut self, id: EffectId) -> &mut dyn Effect {
+        match id {
+            EffectId::PitchOctave => &mut self.pitch_octave,
+            EffectId::RingMod => &mut self.ring_mod,
+            EffectId::Reverb => &mut self.reverb,
+            EffectId::Granular => &mut self.granular,
+            EffectId::Compressor => &mut self.compressor,
+            EffectId::ToneEq => &mut self.tone_eq,
+            EffectId::DriveSynth => &mut self.drive_synth,
+            EffectId::Modulation => &mut self.modulation,
+            EffectId::Delay => &mut self.delay,
+            EffectId::TapeDelay => &mut self.tape_delay,
+            EffectId::SpatialH9 => &mut self.spatial_h9,
+            EffectId::Looper => &mut self.looper,
+            EffectId::ParametricEq => &mut self.parametric_eq,
+        }
+    }
+
+    /// Generic parameter entry point. `effect_id == ENGINE_EFFECT_ID` addresses engine params.
+    pub fn set_param(&mut self, effect_id: u8, param_id: u8, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        if effect_id == ENGINE_EFFECT_ID {
+            self.set_engine_param(param_id, value);
+        } else if let Some(id) = EffectId::from_u8(effect_id) {
+            self.effect_mut(id).set_param(param_id, value);
+        }
+    }
+
+    fn set_engine_param(&mut self, param_id: u8, value: f32) {
+        match param_id {
+            engine_param::INPUT_TRIM_DB => self.set_input_trim_db(value),
+            engine_param::OUTPUT_GAIN_DB => self.set_output_gain_db(value),
+            engine_param::HPF_HZ => self.set_hpf_hz(value),
+            engine_param::GATE_THRESHOLD_DB => self.set_gate_threshold_db(value),
+            engine_param::GATE_ENABLED => self.set_gate_enabled(value >= 0.5),
+            engine_param::BYPASS => self.set_bypass(value >= 0.5),
+            engine_param::PANIC_MUTE => self.set_panic_mute(value >= 0.5),
+            _ => {}
+        }
+    }
+
     pub fn set_input_trim_db(&mut self, db: f32) {
-        self.target_input_trim = db_to_linear(db.clamp(-24.0, 24.0));
+        self.input_trim.set_target(db_to_linear(db.clamp(-24.0, 24.0)));
     }
 
     pub fn set_output_gain_db(&mut self, db: f32) {
-        self.target_output_gain = db_to_linear(db.clamp(-60.0, 12.0));
+        self.output_gain.set_target(db_to_linear(db.clamp(-60.0, 12.0)));
     }
 
     pub fn set_hpf_hz(&mut self, hz: f32) {
@@ -139,19 +219,13 @@ impl DspEngine {
     }
 
     /// Instantly clears all wet/feedback/delay/granular/reverb buffers without cutting dry audio.
+    /// (Loops are user content and are *not* cleared by panic.)
     pub fn panic_kill_wet(&mut self) {
-        self.compressor.reset();
-        self.tone_eq.reset();
-        self.parametric_eq.reset();
-        self.pitch_octave.reset();
-        self.drive_synth.reset();
-        self.ring_mod.reset();
-        self.modulation.reset();
-        self.delay.reset();
-        self.tape_delay.reset();
-        self.granular.reset();
-        self.reverb.reset();
-        self.spatial_h9.reset();
+        for id in EffectId::ALL {
+            if id != EffectId::Looper {
+                self.effect_mut(id).reset();
+            }
+        }
     }
 
     pub fn swap_chain_slots(&mut self, a: usize, b: usize) -> bool {
@@ -163,22 +237,20 @@ impl DspEngine {
         }
     }
 
+    /// Replace the chain order. Must be a permutation of all effect ids; returns false otherwise.
     pub fn set_chain_order_slice(&mut self, order: &[u8]) -> bool {
         if order.len() != NUM_EFFECTS {
             return false;
         }
-        let mut parsed = [EffectId::PitchOctave; NUM_EFFECTS];
+        let mut parsed = self.chain_order;
+        let mut seen = [false; NUM_EFFECTS];
         for (i, &v) in order.iter().enumerate() {
             match EffectId::from_u8(v) {
-                Some(id) => parsed[i] = id,
-                None => return false,
-            }
-        }
-        for i in 0..NUM_EFFECTS {
-            for j in (i + 1)..NUM_EFFECTS {
-                if parsed[i] == parsed[j] {
-                    return false;
+                Some(id) if !seen[id as usize] => {
+                    seen[id as usize] = true;
+                    parsed[i] = id;
                 }
+                _ => return false,
             }
         }
         self.chain_order = parsed;
@@ -186,41 +258,15 @@ impl DspEngine {
     }
 
     pub fn set_effect_bypass(&mut self, effect_id: u8, bypassed: bool) {
-        match EffectId::from_u8(effect_id) {
-            Some(EffectId::PitchOctave) => self.pitch_octave.bypassed = bypassed,
-            Some(EffectId::RingMod) => self.ring_mod.bypassed = bypassed,
-            Some(EffectId::Reverb) => self.reverb.bypassed = bypassed,
-            Some(EffectId::Granular) => self.granular.bypassed = bypassed,
-            Some(EffectId::Compressor) => self.compressor.bypassed = bypassed,
-            Some(EffectId::ToneEq) => self.tone_eq.bypassed = bypassed,
-            Some(EffectId::DriveSynth) => self.drive_synth.bypassed = bypassed,
-            Some(EffectId::Modulation) => self.modulation.bypassed = bypassed,
-            Some(EffectId::Delay) => self.delay.bypassed = bypassed,
-            Some(EffectId::TapeDelay) => self.tape_delay.bypassed = bypassed,
-            Some(EffectId::SpatialH9) => self.spatial_h9.bypassed = bypassed,
-            Some(EffectId::Looper) => self.looper.bypassed = bypassed,
-            Some(EffectId::ParametricEq) => self.parametric_eq.bypassed = bypassed,
-            None => {}
+        if let Some(id) = EffectId::from_u8(effect_id) {
+            self.effect_mut(id).set_bypassed(bypassed);
         }
     }
 
     /// Clears any buffered audio/state for a single effect without affecting other effects.
     pub fn clear_effect(&mut self, effect_id: u8) {
-        match EffectId::from_u8(effect_id) {
-            Some(EffectId::PitchOctave) => self.pitch_octave.reset(),
-            Some(EffectId::RingMod) => self.ring_mod.reset(),
-            Some(EffectId::Reverb) => self.reverb.reset(),
-            Some(EffectId::Granular) => self.granular.reset(),
-            Some(EffectId::Compressor) => self.compressor.reset(),
-            Some(EffectId::ToneEq) => self.tone_eq.reset(),
-            Some(EffectId::DriveSynth) => self.drive_synth.reset(),
-            Some(EffectId::Modulation) => self.modulation.reset(),
-            Some(EffectId::Delay) => self.delay.reset(),
-            Some(EffectId::TapeDelay) => self.tape_delay.reset(),
-            Some(EffectId::SpatialH9) => self.spatial_h9.reset(),
-            Some(EffectId::Looper) => self.looper.reset(),
-            Some(EffectId::ParametricEq) => self.parametric_eq.reset(),
-            None => {}
+        if let Some(id) = EffectId::from_u8(effect_id) {
+            self.effect_mut(id).reset();
         }
     }
 
@@ -236,95 +282,83 @@ impl DspEngine {
         self.clipped = false;
     }
 
-    /// Process a single mono audio block from `input` into `output`.
-    /// Zero heap allocations, zero locks.
+    /// Process a mono audio block from `input` into `output`. Zero heap allocations, zero locks.
     pub fn process_block(&mut self, input: &[f32], output: &mut [f32]) {
         let len = input.len().min(output.len());
-        if len == 0 {
-            return;
-        }
-
-        let mut in_peak: f32 = 0.0;
-        let mut out_peak: f32 = 0.0;
-        let mut in_sq_sum: f32 = 0.0;
-        let mut out_sq_sum: f32 = 0.0;
+        let mut start = 0;
+        let mut in_peak = 0.0_f32;
+        let mut out_peak = 0.0_f32;
+        let mut in_sq = 0.0_f64;
+        let mut out_sq = 0.0_f64;
         let mut any_clip = false;
 
-        let smooth = 0.005;
+        while start < len {
+            let n = (len - start).min(MAX_BLOCK_SIZE);
+            let mut work = core::mem::take(&mut self.work);
+            let buf = &mut work[..n];
 
-        for i in 0..len {
-            let raw = if input[i].is_finite() { input[i] } else { 0.0 };
-            self.input_trim =
-                flush_denormal(self.input_trim + (self.target_input_trim - self.input_trim) * smooth);
-            self.output_gain =
-                flush_denormal(self.output_gain + (self.target_output_gain - self.output_gain) * smooth);
-
-            let trimmed = raw * self.input_trim;
-            let abs_in = trimmed.abs();
-            if abs_in > in_peak {
-                in_peak = abs_in;
-            }
-            if abs_in >= 0.99 {
-                any_clip = true;
-            }
-            in_sq_sum += trimmed * trimmed;
-
-            let processed = if self.panic_mute {
-                0.0
-            } else if self.bypass_all {
-                self.limiter.process(trimmed * self.output_gain)
-            } else {
-                let hp = self.hpf.process(trimmed);
-                let mut sig = if self.gate_enabled {
-                    self.gate.process(hp)
+            // Stage 1: trim, meter, high-pass, gate.
+            let silent = self.panic_mute;
+            for (i, w) in buf.iter_mut().enumerate() {
+                let x = input[start + i];
+                let raw = if x.is_finite() { x } else { 0.0 };
+                let trimmed = raw * self.input_trim.next();
+                let a = trimmed.abs();
+                in_peak = in_peak.max(a);
+                any_clip |= a >= 0.99;
+                in_sq += (trimmed * trimmed) as f64;
+                *w = if silent || self.bypass_all {
+                    trimmed
                 } else {
-                    hp
+                    let hp = self.hpf.process(trimmed);
+                    if self.gate_enabled { self.gate.process(hp) } else { hp }
                 };
-
-                for slot in 0..NUM_EFFECTS {
-                    sig = match self.chain_order[slot] {
-                        EffectId::Compressor => self.compressor.process(sig),
-                        EffectId::ToneEq => self.tone_eq.process(sig),
-                        EffectId::PitchOctave => self.pitch_octave.process(sig),
-                        EffectId::DriveSynth => self.drive_synth.process(sig),
-                        EffectId::RingMod => self.ring_mod.process(sig),
-                        EffectId::Modulation => self.modulation.process(sig),
-                        EffectId::Delay => self.delay.process(sig),
-                        EffectId::TapeDelay => self.tape_delay.process(sig),
-                        EffectId::Granular => self.granular.process(sig),
-                        EffectId::Reverb => self.reverb.process(sig),
-                        EffectId::SpatialH9 => self.spatial_h9.process(sig),
-                        EffectId::Looper => self.looper.process(sig),
-                        EffectId::ParametricEq => self.parametric_eq.process(sig),
-                    };
-                }
-
-                self.limiter.process(sig * self.output_gain)
-            };
-
-            output[i] = processed;
-            let abs_out = processed.abs();
-            if abs_out > out_peak {
-                out_peak = abs_out;
             }
-            out_sq_sum += processed * processed;
+
+            // Stage 2: effect chain (whole block per effect, idle effects skipped).
+            if !silent && !self.bypass_all {
+                for slot in 0..NUM_EFFECTS {
+                    let id = self.chain_order[slot];
+                    let fx = self.effect_mut(id);
+                    if fx.is_idle() {
+                        fx.observe_idle(buf);
+                    } else {
+                        fx.process_block(buf);
+                    }
+                }
+            }
+
+            // Stage 3: output gain, limiter, meters.
+            for (i, w) in buf.iter().enumerate() {
+                let limited = self.limiter.process(if silent { 0.0 } else { *w * self.output_gain.next() });
+                let y = if silent { 0.0 } else { limited };
+                output[start + i] = y;
+                out_peak = out_peak.max(y.abs());
+                out_sq += (y * y) as f64;
+            }
+
+            self.work = work;
+            start += n;
         }
 
-        let inv_n = 1.0 / (len as f32);
-        self.input_peak = in_peak;
-        self.output_peak = out_peak;
-        self.input_rms = (in_sq_sum * inv_n).sqrt();
-        self.output_rms = (out_sq_sum * inv_n).sqrt();
-        self.clipped = any_clip;
-        self.gate_open = if self.gate_enabled {
-            self.gate.is_open
-        } else {
-            true
-        };
+        if len > 0 {
+            let inv_n = 1.0 / (len as f64);
+            self.input_peak = in_peak;
+            self.output_peak = out_peak;
+            self.input_rms = (in_sq * inv_n).sqrt() as f32;
+            self.output_rms = (out_sq * inv_n).sqrt() as f32;
+            self.clipped = any_clip;
+            self.gate_open = if self.gate_enabled { self.gate.is_open } else { true };
+        }
     }
 
     pub fn sample_rate(&self) -> f32 {
         self.sample_rate
+    }
+
+    /// Fixed latency added by the engine itself (look-ahead limiter), in samples.
+    pub fn latency_samples(&self) -> usize {
+        self.limiter.latency_samples()
     }
 }
 
@@ -335,6 +369,7 @@ impl DspEngine {
 static mut ENGINE: Option<DspEngine> = None;
 static mut INPUT_BUF: [f32; MAX_BLOCK_SIZE] = [0.0; MAX_BLOCK_SIZE];
 static mut OUTPUT_BUF: [f32; MAX_BLOCK_SIZE] = [0.0; MAX_BLOCK_SIZE];
+static mut CHAIN_BUF: [u8; 64] = [0; 64];
 
 #[inline(always)]
 unsafe fn with_engine(f: impl FnOnce(&mut DspEngine)) {
@@ -343,11 +378,26 @@ unsafe fn with_engine(f: impl FnOnce(&mut DspEngine)) {
     }
 }
 
+#[inline(always)]
+unsafe fn read_engine<T>(default: T, f: impl FnOnce(&DspEngine) -> T) -> T {
+    (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(default, f)
+}
+
 #[no_mangle]
 pub extern "C" fn dsp_init(sample_rate: f32) {
     unsafe {
         ENGINE = Some(DspEngine::new(sample_rate));
     }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_num_effects() -> u32 {
+    NUM_EFFECTS as u32
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_get_latency_samples() -> u32 {
+    unsafe { read_engine(0, |e| e.latency_samples() as u32) }
 }
 
 #[no_mangle]
@@ -365,48 +415,18 @@ pub extern "C" fn dsp_process(num_samples: usize) {
     let n = num_samples.min(MAX_BLOCK_SIZE);
     unsafe {
         with_engine(|e| {
-            let input_slice =
-                core::slice::from_raw_parts(core::ptr::addr_of!(INPUT_BUF) as *const f32, n);
-            let output_slice =
-                core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(OUTPUT_BUF) as *mut f32, n);
+            let input_slice = core::slice::from_raw_parts(core::ptr::addr_of!(INPUT_BUF) as *const f32, n);
+            let output_slice = core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(OUTPUT_BUF) as *mut f32, n);
             e.process_block(input_slice, output_slice);
         });
     }
 }
 
+/// Set any parameter. `effect_id` 255 addresses engine-level parameters. Ids come from
+/// `web/src/audio/dsp-schema.json` (generated from the Rust registry).
 #[no_mangle]
-pub extern "C" fn dsp_set_input_trim_db(db: f32) {
-    unsafe { with_engine(|e| e.set_input_trim_db(db)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_output_gain_db(db: f32) {
-    unsafe { with_engine(|e| e.set_output_gain_db(db)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_hpf_hz(hz: f32) {
-    unsafe { with_engine(|e| e.set_hpf_hz(hz)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_gate_threshold_db(db: f32) {
-    unsafe { with_engine(|e| e.set_gate_threshold_db(db)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_gate_enabled(enabled: i32) {
-    unsafe { with_engine(|e| e.set_gate_enabled(enabled != 0)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_bypass(bypass: i32) {
-    unsafe { with_engine(|e| e.set_bypass(bypass != 0)); }
-}
-
-#[no_mangle]
-pub extern "C" fn dsp_set_panic_mute(mute: i32) {
-    unsafe { with_engine(|e| e.set_panic_mute(mute != 0)); }
+pub extern "C" fn dsp_set_param(effect_id: u8, param_id: u8, value: f32) {
+    unsafe { with_engine(|e| e.set_param(effect_id, param_id, value)); }
 }
 
 #[no_mangle]
@@ -419,16 +439,24 @@ pub extern "C" fn dsp_swap_chain_slots(a: u8, b: u8) {
     unsafe { with_engine(|e| { e.swap_chain_slots(a as usize, b as usize); }); }
 }
 
+/// Pointer to a 64-byte scratch buffer for [`dsp_commit_chain_order`].
 #[no_mangle]
-pub extern "C" fn dsp_set_chain_order_13(
-    s0: u8, s1: u8, s2: u8, s3: u8, s4: u8, s5: u8, s6: u8,
-    s7: u8, s8: u8, s9: u8, s10: u8, s11: u8, s12: u8,
-) {
+pub extern "C" fn dsp_get_chain_buf_ptr() -> *mut u8 {
+    core::ptr::addr_of_mut!(CHAIN_BUF) as *mut u8
+}
+
+/// Apply the chain order previously written into the chain buffer. Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn dsp_commit_chain_order(len: usize) -> i32 {
+    let mut ok = false;
     unsafe {
         with_engine(|e| {
-            e.set_chain_order_slice(&[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12]);
+            let n = len.min(64);
+            let slice = core::slice::from_raw_parts(core::ptr::addr_of!(CHAIN_BUF) as *const u8, n);
+            ok = e.set_chain_order_slice(slice);
         });
     }
+    ok as i32
 }
 
 #[no_mangle]
@@ -439,260 +467,6 @@ pub extern "C" fn dsp_set_effect_bypass(effect_id: u8, bypassed: i32) {
 #[no_mangle]
 pub extern "C" fn dsp_clear_effect(effect_id: u8) {
     unsafe { with_engine(|e| e.clear_effect(effect_id)); }
-}
-
-// Pitch/Octave Params
-#[no_mangle]
-pub extern "C" fn dsp_pitch_set_semitones(semitones: f32) {
-    unsafe { with_engine(|e| e.pitch_octave.set_semitones(semitones)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_pitch_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.pitch_octave.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_pitch_set_tone_hz(hz: f32) {
-    unsafe { with_engine(|e| e.pitch_octave.set_tone_hz(hz)); }
-}
-
-// Ring Mod Params
-#[no_mangle]
-pub extern "C" fn dsp_ring_set_freq_hz(hz: f32) {
-    unsafe { with_engine(|e| e.ring_mod.set_freq_hz(hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_ring_set_waveform(waveform: u8) {
-    unsafe { with_engine(|e| e.ring_mod.set_waveform(waveform)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_ring_set_env_mod(amount: f32) {
-    unsafe { with_engine(|e| e.ring_mod.set_env_mod(amount)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_ring_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.ring_mod.set_blend(blend)); }
-}
-
-// Reverb Params
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_decay(decay: f32) {
-    unsafe { with_engine(|e| e.reverb.set_decay(decay)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_damping(damping: f32) {
-    unsafe { with_engine(|e| e.reverb.set_damping(damping)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_pre_delay_ms(ms: f32) {
-    unsafe { with_engine(|e| e.reverb.set_pre_delay_ms(ms)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_mod_depth(depth: f32) {
-    unsafe { with_engine(|e| e.reverb.set_mod_depth(depth)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.reverb.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_reverb_set_trails(trails: i32) {
-    unsafe { with_engine(|e| e.reverb.trails = trails != 0); }
-}
-
-// Granular Freeze/Delay Params
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_mode(mode: u8) {
-    unsafe { with_engine(|e| e.granular.set_mode(mode)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.granular.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_feedback(fb: f32) {
-    unsafe { with_engine(|e| e.granular.set_feedback(fb)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_delay_pitch(val: f32) {
-    unsafe { with_engine(|e| e.granular.set_delay_pitch(val)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_param(val: f32) {
-    unsafe { with_engine(|e| e.granular.set_param(val)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_chop(val: f32) {
-    unsafe { with_engine(|e| e.granular.set_chop(val)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_freeze(freeze: i32) {
-    unsafe { with_engine(|e| e.granular.set_freeze(freeze != 0)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_granular_set_trails(trails: i32) {
-    unsafe { with_engine(|e| e.granular.trails = trails != 0); }
-}
-
-// Compressor Params
-#[no_mangle]
-pub extern "C" fn dsp_comp_set_sustain(sustain: f32) {
-    unsafe { with_engine(|e| e.compressor.set_sustain(sustain)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_comp_set_attack_ms(ms: f32) {
-    unsafe { with_engine(|e| e.compressor.set_attack_ms(ms)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_comp_set_level_db(db: f32) {
-    unsafe { with_engine(|e| e.compressor.set_level_db(db)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_comp_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.compressor.set_blend(blend)); }
-}
-
-// Tone EQ Params
-#[no_mangle]
-pub extern "C" fn dsp_eq_set_low_db(db: f32) {
-    unsafe { with_engine(|e| e.tone_eq.set_low_db(db)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_eq_set_mid_db(db: f32) {
-    unsafe { with_engine(|e| e.tone_eq.set_mid_db(db)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_eq_set_high_db(db: f32) {
-    unsafe { with_engine(|e| e.tone_eq.set_high_db(db)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_eq_set_voicing(voicing: u8) {
-    unsafe { with_engine(|e| e.tone_eq.set_voicing(voicing)); }
-}
-
-// Drive / Synth Params
-#[no_mangle]
-pub extern "C" fn dsp_drive_set_mode(mode: u8) {
-    unsafe { with_engine(|e| e.drive_synth.set_mode(mode)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_drive_set_drive(drive: f32) {
-    unsafe { with_engine(|e| e.drive_synth.set_drive(drive)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_drive_set_tone_hz(hz: f32) {
-    unsafe { with_engine(|e| e.drive_synth.set_tone_hz(hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_drive_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.drive_synth.set_blend(blend)); }
-}
-
-// Modulation Params
-#[no_mangle]
-pub extern "C" fn dsp_mod_set_mode(mode: u8) {
-    unsafe { with_engine(|e| e.modulation.set_mode(mode)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_mod_set_rate_hz(hz: f32) {
-    unsafe { with_engine(|e| e.modulation.set_rate_hz(hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_mod_set_depth(depth: f32) {
-    unsafe { with_engine(|e| e.modulation.set_depth(depth)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_mod_set_feedback(fb: f32) {
-    unsafe { with_engine(|e| e.modulation.set_feedback(fb)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_mod_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.modulation.set_blend(blend)); }
-}
-
-// Delay Params
-#[no_mangle]
-pub extern "C" fn dsp_delay_set_time_ms(ms: f32) {
-    unsafe { with_engine(|e| e.delay.set_time_ms(ms)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_delay_set_feedback(fb: f32) {
-    unsafe { with_engine(|e| e.delay.set_feedback(fb)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_delay_set_tone_hz(hz: f32) {
-    unsafe { with_engine(|e| e.delay.set_tone_hz(hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_delay_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.delay.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_delay_set_trails(trails: i32) {
-    unsafe { with_engine(|e| e.delay.trails = trails != 0); }
-}
-
-// Tape Delay Params
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_head_mode(mode: u8) {
-    unsafe { with_engine(|e| e.tape_delay.set_head_mode(mode)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_time_ms(ms: f32) {
-    unsafe { with_engine(|e| e.tape_delay.set_time_ms(ms)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_repeats(repeats: f32) {
-    unsafe { with_engine(|e| e.tape_delay.set_repeats(repeats)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_wow_flutter(amount: f32) {
-    unsafe { with_engine(|e| e.tape_delay.set_wow_flutter(amount)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_tape_age(age: f32) {
-    unsafe { with_engine(|e| e.tape_delay.set_tape_age(age)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.tape_delay.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_tape_set_trails(trails: i32) {
-    unsafe { with_engine(|e| e.tape_delay.trails = trails != 0); }
-}
-
-// Spatial H9 Params
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_mode(mode: u8) {
-    unsafe { with_engine(|e| e.spatial_h9.set_mode(mode)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_size(size: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_size(size)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_decay(decay: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_decay(decay)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_pitch_amount(amount: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_pitch_amount(amount)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_mod_depth(depth: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_mod_depth(depth)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_tone_hz(hz: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_tone_hz(hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_blend(blend: f32) {
-    unsafe { with_engine(|e| e.spatial_h9.set_blend(blend)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_h9_set_trails(trails: i32) {
-    unsafe { with_engine(|e| e.spatial_h9.trails = trails != 0); }
 }
 
 // Looper Params & Status
@@ -757,20 +531,6 @@ pub extern "C" fn dsp_looper_get_track_len_sec(track: u8) -> f32 {
     unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(0.0, |e| e.looper.track_len_sec(track as usize)) }
 }
 
-// Deep Parametric EQ Params
-#[no_mangle]
-pub extern "C" fn dsp_peq_set_band_freq(band: u8, hz: f32) {
-    unsafe { with_engine(|e| e.parametric_eq.set_band_freq(band as usize, hz)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_peq_set_band_gain(band: u8, db: f32) {
-    unsafe { with_engine(|e| e.parametric_eq.set_band_gain(band as usize, db)); }
-}
-#[no_mangle]
-pub extern "C" fn dsp_peq_set_band_q(band: u8, q: f32) {
-    unsafe { with_engine(|e| e.parametric_eq.set_band_q(band as usize, q)); }
-}
-
 // Metering Getters
 #[no_mangle]
 pub extern "C" fn dsp_get_input_peak() -> f32 {
@@ -805,6 +565,12 @@ pub extern "C" fn dsp_get_gate_open() -> i32 {
 mod tests {
     use super::*;
     use core::f32::consts::PI;
+
+    fn all_effects_on(engine: &mut DspEngine) {
+        for id in 0..NUM_EFFECTS as u8 {
+            engine.set_effect_bypass(id, false);
+        }
+    }
 
     #[test]
     fn limiter_caps_hot_signal_below_ceiling() {
@@ -847,30 +613,101 @@ mod tests {
     }
 
     #[test]
-    fn full_thirteen_effect_chain_is_finite_and_stable() {
-        let mut engine = DspEngine::new(48_000.0);
-        engine.set_gate_enabled(false);
-        for id in 0..13 {
-            engine.set_effect_bypass(id, false);
-        }
-        let mut input = [0.0_f32; 128];
-        let mut output = [0.0_f32; 128];
-        for b in 0..60 {
-            for i in 0..128 {
-                let t = (b * 128 + i) as f32 / 48_000.0;
-                input[i] = 0.3 * (2.0 * PI * 116.54 * t).sin();
+    fn full_chain_with_every_effect_on_is_finite_and_bounded() {
+        for &sr in &[44_100.0_f32, 48_000.0, 96_000.0] {
+            let mut engine = DspEngine::new(sr);
+            engine.set_gate_enabled(false);
+            all_effects_on(&mut engine);
+            let mut input = [0.0_f32; 128];
+            let mut output = [0.0_f32; 128];
+            for b in 0..120 {
+                for i in 0..128 {
+                    let t = (b * 128 + i) as f32 / sr;
+                    input[i] = 0.3 * (2.0 * PI * 116.54 * t).sin();
+                }
+                engine.process_block(&input, &mut output);
+                assert!(output.iter().all(|s| s.is_finite() && s.abs() <= 0.95), "sr {sr} block {b}");
             }
-            engine.process_block(&input, &mut output);
-            assert!(output.iter().all(|s| s.is_finite() && s.abs() <= 0.95));
         }
     }
 
     #[test]
     fn chain_reordering_validates_unique_slots() {
+        let n = NUM_EFFECTS as u8;
         let mut engine = DspEngine::new(48_000.0);
-        assert!(engine.set_chain_order_slice(&[12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
-        assert!(!engine.set_chain_order_slice(&[0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
+        let reversed: Vec<u8> = (0..n).rev().collect();
+        assert!(engine.set_chain_order_slice(&reversed));
+        // A rejected order must leave the previous one intact.
+        let mut duplicate: Vec<u8> = (0..n).collect();
+        duplicate[0] = 1;
+        assert!(!engine.set_chain_order_slice(&duplicate));
+        assert!(!engine.set_chain_order_slice(&[0, 1, 2]));
+        let mut out_of_range: Vec<u8> = (0..n).collect();
+        out_of_range[n as usize - 1] = 99;
+        assert!(!engine.set_chain_order_slice(&out_of_range));
+        assert_eq!(engine.chain_order[0] as u8, n - 1);
         assert!(engine.swap_chain_slots(0, 1));
+        assert!(!engine.swap_chain_slots(0, NUM_EFFECTS));
+        assert_eq!(engine.chain_order[0] as u8, n - 2);
+    }
+
+    #[test]
+    fn registry_ids_are_dense_and_round_trip() {
+        for (i, spec) in EFFECT_SPECS.iter().enumerate() {
+            assert_eq!(spec.id as usize, i, "ids must be dense and in registration order");
+            assert_eq!(EffectId::from_u8(i as u8), Some(spec.id));
+        }
+        assert!(EffectId::from_u8(NUM_EFFECTS as u8).is_none());
+    }
+
+    #[test]
+    fn generic_param_entry_point_reaches_effects_and_engine() {
+        let mut engine = DspEngine::new(48_000.0);
+        engine.set_param(EffectId::Delay as u8, 1, 0.5);
+        engine.set_param(ENGINE_EFFECT_ID, engine_param::BYPASS, 1.0);
+        assert!(engine.bypass_all);
+        engine.set_param(ENGINE_EFFECT_ID, engine_param::BYPASS, 0.0);
+        assert!(!engine.bypass_all);
+        // Garbage must be ignored, not panic.
+        engine.set_param(200, 3, 1.0);
+        engine.set_param(EffectId::Delay as u8, 250, 1.0);
+        engine.set_param(EffectId::Delay as u8, 1, f32::NAN);
+    }
+
+    #[test]
+    fn idle_effects_are_skipped_and_dry_signal_passes_unchanged() {
+        let mut engine = DspEngine::new(48_000.0);
+        engine.set_gate_enabled(false);
+        engine.set_hpf_hz(20.0);
+        let input: Vec<f32> = (0..2048).map(|n| 0.4 * (n as f32 * 0.07).sin()).collect();
+        let mut out = vec![0.0_f32; 2048];
+        engine.process_block(&input, &mut out);
+        let lat = engine.latency_samples();
+        // Everything bypassed: only HPF + limiter latency remain (no clipping at 0.4).
+        let e_in: f32 = input[1000..1500].iter().map(|v| v * v).sum();
+        let e_out: f32 = out[1000 + lat..1500 + lat].iter().map(|v| v * v).sum();
+        assert!((e_out / e_in - 1.0).abs() < 0.2, "{e_in} vs {e_out}");
+    }
+
+    #[test]
+    fn block_size_does_not_change_the_result() {
+        let sr = 48_000.0;
+        let input: Vec<f32> = (0..4096).map(|n| 0.3 * (n as f32 * 2.0 * PI * 233.0 / sr).sin()).collect();
+        let run = |block: usize| {
+            let mut e = DspEngine::new(sr);
+            e.set_gate_enabled(false);
+            all_effects_on(&mut e);
+            let mut out = vec![0.0_f32; input.len()];
+            for (i, o) in input.chunks(block).zip(out.chunks_mut(block)) {
+                e.process_block(i, o);
+            }
+            out
+        };
+        let a = run(128);
+        let b = run(512);
+        // Control-rate updates are block-independent, so results should match closely.
+        let max_diff = a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()).fold(0.0_f32, f32::max);
+        assert!(max_diff < 5e-3, "block-size dependence: {max_diff}");
     }
 
     #[test]
@@ -886,9 +723,6 @@ mod tests {
             let mut engine = DspEngine::new(48_000.0);
             engine.set_gate_enabled(false);
             engine.set_hpf_hz(120.0);
-            for other in 0..13 {
-                engine.set_effect_bypass(other, true);
-            }
             engine.set_effect_bypass(id, false);
             engine.delay.set_time_ms(80.0);
             engine.delay.set_feedback(0.75);
@@ -918,7 +752,7 @@ mod tests {
             }
             assert!(max_tail > 1e-4, "Effect {} did not preserve trails when bypassed", id);
 
-            // Clear effect buffer: after flushing safety limiter lookahead (~2ms), output must be silence
+            // Clear effect buffer: after flushing the limiter look-ahead, output must be silence
             engine.clear_effect(id);
             engine.process_block(&silence, &mut output);
             engine.process_block(&silence, &mut output);

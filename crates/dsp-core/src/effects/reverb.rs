@@ -1,239 +1,252 @@
-//! Schroeder-Moorer / Freeverb-style algorithmic reverb with Pre-Delay, HF Damping, and Modulated Hall LFO.
-//! Fixed static buffers, zero heap allocations.
+//! Algorithmic hall reverb: pre-delay → 4 allpass diffusers → 8-line Householder FDN.
+//!
+//! * Decay is specified as an RT60 (so the tail length does not depend on room size or sample
+//!   rate); damping is a per-pass low-pass inside the loop, like a real room absorbing highs.
+//! * The "hall modulation" now really modulates the *delay lengths* (Hermite-interpolated), which
+//!   breaks up the metallic ringing a fixed comb bank gives, instead of wobbling the loop gain.
+//! * All buffers are heap allocated from the sample rate; nothing lives on the audio stack.
+//! * Trails: bypass stops feeding the tank, the tail rings out, `reset()` is "Clear".
 
-use core::f32::consts::PI;
-use crate::conditioning::flush_denormal;
+use super::{Effect, ParamSpec};
+use crate::dsp::math::{fast_exp2, flush_denormal};
+use crate::dsp::reverb_blocks::{Allpass, Fdn, FDN_LINES};
+use crate::dsp::{BypassFader, DelayLine, Smoother};
 
-const NUM_COMBS: usize = 8;
-const NUM_ALLPASS: usize = 4;
-const MAX_PREDELAY: usize = 8192; // ~170ms @ 48kHz
-const MAX_COMB_LEN: usize = 4096;
-const MAX_AP_LEN: usize = 1536;
+const P_DECAY: u8 = 0;
+const P_DAMPING: u8 = 1;
+const P_PREDELAY: u8 = 2;
+const P_MOD: u8 = 3;
+const P_BLEND: u8 = 4;
+const P_TRAILS: u8 = 5;
 
-// Classic Freeverb comb & allpass lengths @ 44.1 kHz
-const COMB_TUNINGS_44K: [usize; NUM_COMBS] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
-const AP_TUNINGS_44K: [usize; NUM_ALLPASS] = [556, 441, 341, 225];
+pub const PARAMS: &[ParamSpec] = &[
+    ParamSpec::float("reverbDecay", P_DECAY, 0.0, 1.0, 0.65),
+    ParamSpec::float("reverbDamping", P_DAMPING, 0.0, 1.0, 0.40),
+    ParamSpec::float("reverbPreDelayMs", P_PREDELAY, 0.0, 120.0, 18.0),
+    ParamSpec::float("reverbModDepth", P_MOD, 0.0, 1.0, 0.20),
+    ParamSpec::float("reverbBlend", P_BLEND, 0.0, 1.0, 0.30),
+    ParamSpec::boolean("reverbTrails", P_TRAILS, true),
+];
 
-struct CombFilter {
-    buf: [f32; MAX_COMB_LEN],
-    len: usize,
-    idx: usize,
-    filter_store: f32,
-}
-
-impl CombFilter {
-    const fn new() -> Self {
-        Self {
-            buf: [0.0; MAX_COMB_LEN],
-            len: 1024,
-            idx: 0,
-            filter_store: 0.0,
-        }
-    }
-
-    fn set_len(&mut self, len: usize) {
-        self.len = len.clamp(64, MAX_COMB_LEN - 4);
-        if self.idx >= self.len {
-            self.idx = 0;
-        }
-    }
-
-    fn reset(&mut self) {
-        self.buf.fill(0.0);
-        self.filter_store = 0.0;
-        self.idx = 0;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, input: f32, feedback: f32, damp1: f32, damp2: f32) -> f32 {
-        let output = self.buf[self.idx];
-        self.filter_store = flush_denormal(output * damp2 + self.filter_store * damp1);
-        self.buf[self.idx] = flush_denormal(input + self.filter_store * feedback);
-        self.idx += 1;
-        if self.idx >= self.len {
-            self.idx = 0;
-        }
-        output
-    }
-}
-
-struct AllpassFilter {
-    buf: [f32; MAX_AP_LEN],
-    len: usize,
-    idx: usize,
-}
-
-impl AllpassFilter {
-    const fn new() -> Self {
-        Self {
-            buf: [0.0; MAX_AP_LEN],
-            len: 256,
-            idx: 0,
-        }
-    }
-
-    fn set_len(&mut self, len: usize) {
-        self.len = len.clamp(32, MAX_AP_LEN - 4);
-        if self.idx >= self.len {
-            self.idx = 0;
-        }
-    }
-
-    fn reset(&mut self) {
-        self.buf.fill(0.0);
-        self.idx = 0;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, input: f32) -> f32 {
-        let buf_out = self.buf[self.idx];
-        let output = -input + buf_out;
-        self.buf[self.idx] = flush_denormal(input + buf_out * 0.5);
-        self.idx += 1;
-        if self.idx >= self.len {
-            self.idx = 0;
-        }
-        output
-    }
-}
+/// Line lengths (samples @ 48 kHz): mutually prime-ish, 21–60 ms.
+const BASE_LENS: [f32; FDN_LINES] = [1031.0, 1327.0, 1523.0, 1789.0, 2053.0, 2339.0, 2617.0, 2903.0];
+/// Diffuser delays (samples @ 48 kHz).
+const AP_LENS_48K: [f32; 4] = [142.0, 107.0, 379.0, 277.0];
+/// Maximum delay-length modulation (samples @ 48 kHz).
+const MAX_MOD_48K: f32 = 6.0;
+const MAX_PREDELAY_MS: f32 = 120.0;
+/// Input trim so that wet loudness lands where the old Freeverb voicing sat.
+const INPUT_GAIN: f32 = 0.75;
+const WET_GAIN: f32 = 1.0;
 
 pub struct Reverb {
     sample_rate: f32,
-    predelay_buf: [f32; MAX_PREDELAY],
-    predelay_idx: usize,
-    predelay_samples: usize,
-    combs: [CombFilter; NUM_COMBS],
-    allpasses: [AllpassFilter; NUM_ALLPASS],
-    lfo_phase: f32,
+    predelay: DelayLine,
+    predelay_samples: Smoother,
+    diffusers: [Allpass; 4],
+    fdn: Fdn,
 
-    // Parameters
-    decay: f32,      // 0.0..1.0 -> mapped to 0.60..0.955 feedback
-    damping: f32,    // 0.0..1.0
-    pre_delay_ms: f32,
-    mod_depth: f32,  // 0.0..1.0 subtle chorus-like hall modulation
-    blend: f32,      // 0.0..1.0
+    blend: Smoother,
     pub trails: bool,
-    pub bypassed: bool,
+    flush_when_dry: bool,
+    bypass: BypassFader,
 }
 
 impl Reverb {
     pub fn new(sample_rate: f32) -> Self {
-        let sr = sample_rate.max(8000.0);
-        let scale = sr / 44_100.0;
-        let mut combs = [
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-            CombFilter::new(),
-        ];
-        for (i, c) in combs.iter_mut().enumerate() {
-            c.set_len(((COMB_TUNINGS_44K[i] as f32) * scale) as usize);
-        }
-
-        let mut allpasses = [
-            AllpassFilter::new(),
-            AllpassFilter::new(),
-            AllpassFilter::new(),
-            AllpassFilter::new(),
-        ];
-        for (i, a) in allpasses.iter_mut().enumerate() {
-            a.set_len(((AP_TUNINGS_44K[i] as f32) * scale) as usize);
-        }
-
+        let sr = sample_rate.max(8_000.0);
+        let k = sr / 48_000.0;
+        let ap = |i: usize, g: f32| Allpass::new((AP_LENS_48K[i] * k).round() as usize, g);
+        let predelay = DelayLine::new((MAX_PREDELAY_MS * 0.001 * sr) as usize + 8);
+        // The tail is slow to die at long RT60; idle once 1 s of near-silence has passed.
+        let idle = (sr * 1.0) as usize;
         let mut r = Self {
             sample_rate: sr,
-            predelay_buf: [0.0; MAX_PREDELAY],
-            predelay_idx: 0,
-            predelay_samples: 0,
-            combs,
-            allpasses,
-            lfo_phase: 0.0,
-            decay: 0.65,
-            damping: 0.40,
-            pre_delay_ms: 18.0,
-            mod_depth: 0.20,
-            blend: 0.30,
+            predelay,
+            predelay_samples: Smoother::new(18.0 * 0.001 * sr, 60.0, sr),
+            diffusers: [ap(0, 0.6), ap(1, 0.6), ap(2, 0.55), ap(3, 0.55)],
+            fdn: Fdn::new(sr, &BASE_LENS, 1.0, MAX_MOD_48K),
+            blend: Smoother::new(0.30, 15.0, sr),
             trails: true,
-            bypassed: false,
+            flush_when_dry: false,
+            bypass: BypassFader::new(sr, 8.0, idle),
         };
-        r.set_pre_delay_ms(18.0);
+        r.set_decay(0.65);
+        r.set_damping(0.40);
+        r.set_mod_depth(0.20);
         r
     }
 
     pub fn set_decay(&mut self, decay: f32) {
-        self.decay = decay.clamp(0.0, 1.0);
+        let d = decay.clamp(0.0, 1.0);
+        // 0.45 s … 6.3 s; quadratic-exponential taper matches the old Freeverb voicing (≈0.7 s @0.3, 1.4 s @0.65).
+        self.fdn.set_rt60(0.45 * fast_exp2(3.807 * d * d));
     }
 
     pub fn set_damping(&mut self, damping: f32) {
-        self.damping = damping.clamp(0.0, 1.0);
+        let d = damping.clamp(0.0, 1.0);
+        // 14 kHz (bright) … 2.5 kHz (dark)
+        self.fdn.set_damping_hz(14_000.0 * fast_exp2(-2.485_427 * d));
     }
 
     pub fn set_pre_delay_ms(&mut self, ms: f32) {
-        self.pre_delay_ms = ms.clamp(0.0, 120.0);
-        self.predelay_samples =
-            ((self.pre_delay_ms * 0.001 * self.sample_rate) as usize).min(MAX_PREDELAY - 2);
+        let ms = ms.clamp(0.0, MAX_PREDELAY_MS);
+        self.predelay_samples.set_target((ms * 0.001 * self.sample_rate).max(1.0));
     }
 
     pub fn set_mod_depth(&mut self, depth: f32) {
-        self.mod_depth = depth.clamp(0.0, 1.0);
+        let k = self.sample_rate / 48_000.0;
+        self.fdn.set_mod_depth_samples(depth.clamp(0.0, 1.0) * MAX_MOD_48K * k * 0.8);
     }
 
     pub fn set_blend(&mut self, blend: f32) {
-        self.blend = blend.clamp(0.0, 1.0);
+        self.blend.set_target(blend.clamp(0.0, 1.0));
     }
 
-    pub fn reset(&mut self) {
-        self.predelay_buf.fill(0.0);
-        self.predelay_idx = 0;
-        for c in &mut self.combs {
-            c.reset();
+    pub fn set_trails(&mut self, trails: bool) {
+        self.trails = trails;
+        if !trails && self.bypass.is_bypassed() {
+            self.flush_when_dry = true;
         }
-        for a in &mut self.allpasses {
-            a.reset();
+    }
+}
+
+impl Effect for Reverb {
+    fn process_block(&mut self, buf: &mut [f32]) {
+        if self.is_idle() {
+            return;
         }
-        self.lfo_phase = 0.0;
+        for s in buf.iter_mut() {
+            let lvl = self.bypass.next_level();
+            let x = *s;
+
+            let pd = self.predelay_samples.next();
+            let pre = self.predelay.read_linear(pd);
+            self.predelay.push(x * lvl * INPUT_GAIN);
+
+            let mut d = pre;
+            for ap in self.diffusers.iter_mut() {
+                d = ap.process(d);
+            }
+            let wet = flush_denormal(self.fdn.process(d, 0.0)) * WET_GAIN;
+            self.bypass.track_wet(wet);
+
+            let blend = self.blend.next();
+            let wet_gain = if self.trails { 1.0 } else { lvl };
+            *s = x * (1.0 - blend * 0.5 * lvl) + wet * blend * wet_gain;
+        }
+
+        if self.flush_when_dry && self.bypass.is_dry() {
+            self.reset();
+            self.flush_when_dry = false;
+        }
     }
 
-    #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        if self.bypassed && !self.trails {
-            return x;
+    fn reset(&mut self) {
+        self.predelay.clear();
+        for ap in self.diffusers.iter_mut() {
+            ap.reset();
         }
+        self.fdn.reset();
+        self.bypass.mark_silent();
+    }
 
-        let feed_in = if self.bypassed { 0.0 } else { x * 0.035 };
+    fn set_bypassed(&mut self, bypassed: bool) {
+        self.bypass.set_bypassed(bypassed);
+        self.flush_when_dry = bypassed && !self.trails;
+    }
 
-        // Pre-delay
-        let read_idx = (self.predelay_idx + MAX_PREDELAY - self.predelay_samples) % MAX_PREDELAY;
-        let pre = self.predelay_buf[read_idx];
-        self.predelay_buf[self.predelay_idx] = feed_in;
-        self.predelay_idx = (self.predelay_idx + 1) % MAX_PREDELAY;
+    fn is_bypassed(&self) -> bool {
+        self.bypass.is_bypassed()
+    }
 
-        // Subtle hall modulation on feedback
-        self.lfo_phase = (self.lfo_phase + 0.65 / self.sample_rate).fract();
-        let lfo = (2.0 * PI * self.lfo_phase).sin() * self.mod_depth * 0.015;
-
-        let feedback = (0.62 + self.decay * 0.345 + lfo).clamp(0.55, 0.975);
-        let damp1 = self.damping * 0.45;
-        let damp2 = 1.0 - damp1;
-
-        let mut out = 0.0;
-        for c in &mut self.combs {
-            out += c.process(pre, feedback, damp1, damp2);
+    fn set_param(&mut self, param: u8, value: f32) {
+        if !value.is_finite() {
+            return;
         }
-        for a in &mut self.allpasses {
-            out = a.process(out);
+        match param {
+            P_DECAY => self.set_decay(value),
+            P_DAMPING => self.set_damping(value),
+            P_PREDELAY => self.set_pre_delay_ms(value),
+            P_MOD => self.set_mod_depth(value),
+            P_BLEND => self.set_blend(value),
+            P_TRAILS => self.set_trails(value >= 0.5),
+            _ => {}
         }
+    }
 
-        let wet = out * 1.4;
-        if self.bypassed {
-            // Trails mode: still emit decaying reverb tail over dry signal
-            x + wet * self.blend
-        } else {
-            x * (1.0 - self.blend * 0.5) + wet * self.blend
+    fn is_idle(&self) -> bool {
+        self.bypass.is_idle() || (!self.trails && self.bypass.is_dry())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsp::math::XorShift32;
+
+    fn run_noise(r: &mut Reverb, secs: f32, amp: f32) -> (f32, f32) {
+        let n = (r.sample_rate * secs) as usize;
+        let mut rng = XorShift32(7);
+        let mut e_in = 0.0_f64;
+        let mut e_out = 0.0_f64;
+        for chunk in 0..(n / 128) {
+            let mut b: Vec<f32> = (0..128).map(|_| rng.next_bipolar() * amp).collect();
+            let dry = b.clone();
+            r.process_block(&mut b);
+            if chunk > n / 256 {
+                for (o, d) in b.iter().zip(dry.iter()) {
+                    e_in += (*d as f64).powi(2);
+                    e_out += ((*o - *d * (1.0 - 0.5 * 1.0)) as f64).powi(2);
+                }
+            }
+        }
+        ((e_in / (n as f64 / 2.0)).sqrt() as f32, (e_out / (n as f64 / 2.0)).sqrt() as f32)
+    }
+
+    #[test]
+    fn wet_level_is_in_the_old_voicing_range() {
+        let mut r = Reverb::new(48_000.0);
+        r.set_bypassed(false);
+        r.set_blend(1.0);
+        let (rin, rout) = run_noise(&mut r, 3.0, 0.3);
+        let ratio = rout / rin;
+        // Old Freeverb voicing: wet RMS ≈ 0.25× input RMS at the default decay.
+        assert!(ratio > 0.1 && ratio < 0.6, "wet/in ratio {ratio}");
+    }
+
+    #[test]
+    fn tail_rings_out_after_bypass_and_clear_silences() {
+        let mut r = Reverb::new(48_000.0);
+        r.set_bypassed(false);
+        r.set_blend(1.0);
+        let mut b = vec![0.4_f32; 4800];
+        r.process_block(&mut b);
+        r.set_bypassed(true);
+        let mut tail = vec![0.0_f32; 4800];
+        r.process_block(&mut tail);
+        let e: f32 = tail[2400..].iter().map(|v| v * v).sum();
+        assert!(e > 1e-4, "tail energy {e}");
+        r.reset();
+        let mut after = vec![0.0_f32; 1024];
+        r.process_block(&mut after);
+        assert!(after.iter().all(|v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn bounded_at_extremes() {
+        for sr in [44_100.0, 96_000.0] {
+            let mut r = Reverb::new(sr);
+            r.set_bypassed(false);
+            r.set_decay(1.0);
+            r.set_damping(0.0);
+            r.set_mod_depth(1.0);
+            r.set_blend(1.0);
+            for n in 0..(sr as usize * 3 / 128) {
+                let mut b: Vec<f32> = (0..128).map(|i| (((n * 128 + i) as f32) * 0.07).sin()).collect();
+                r.process_block(&mut b);
+                assert!(b.iter().all(|v| v.is_finite() && v.abs() < 4.0));
+            }
         }
     }
 }

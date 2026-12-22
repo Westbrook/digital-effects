@@ -2,7 +2,7 @@
 //! Run with: `cargo run --release --example verify_dsp [optional_dry_trombone.wav]`
 
 use core::f32::consts::PI;
-use dsp_core::{effects::EffectId, DspEngine, NUM_EFFECTS};
+use dsp_core::{DspEngine, EFFECT_SPECS, NUM_EFFECTS};
 use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -106,22 +106,31 @@ fn bench_effect(name: &str, engine: &mut DspEngine, samples: &[f32]) -> (f64, f3
     let mut peak = 0.0_f32;
     let mut sq_sum = 0.0_f64;
     let mut total_samples = 0_usize;
+    let mut busy = std::time::Duration::ZERO;
 
-    let t0 = Instant::now();
-    for chunk in samples.chunks_exact(BLOCK_SIZE) {
-        engine.process_block(chunk, &mut out_block);
-        for &s in &out_block {
-            assert!(s.is_finite(), "{}: non-finite sample detected!", name);
-            peak = peak.max(s.abs());
-            assert!(peak <= 0.95, "{}: exceeded safety limiter ceiling ({})", name, peak);
-            sq_sum += (s as f64) * (s as f64);
+    // Two passes: the first warms caches/branch predictors and settles smoothers; time the second.
+    for pass in 0..2 {
+        for chunk in samples.chunks_exact(BLOCK_SIZE) {
+            let t0 = Instant::now();
+            engine.process_block(chunk, &mut out_block);
+            let dt = t0.elapsed();
+            if pass == 1 {
+                busy += dt;
+                total_samples += BLOCK_SIZE;
+            }
+            for &s in &out_block {
+                assert!(s.is_finite(), "{}: non-finite sample detected!", name);
+                peak = peak.max(s.abs());
+                assert!(peak <= 0.95, "{}: exceeded safety limiter ceiling ({})", name, peak);
+                if pass == 1 {
+                    sq_sum += (s as f64) * (s as f64);
+                }
+            }
         }
-        total_samples += BLOCK_SIZE;
     }
-    let elapsed = t0.elapsed();
     let num_blocks = (total_samples / BLOCK_SIZE).max(1) as f64;
-    let us_per_block = (elapsed.as_secs_f64() * 1_000_000.0) / num_blocks;
-    let rms = (sq_sum / (total_samples as f64)).sqrt() as f32;
+    let us_per_block = (busy.as_secs_f64() * 1_000_000.0) / num_blocks;
+    let rms = (sq_sum / (total_samples.max(1) as f64)).sqrt() as f32;
     (us_per_block, peak, rms)
 }
 
@@ -143,44 +152,49 @@ fn main() {
     println!("{:<22} | {:>12} | {:>9} | {:>9}", "Configuration", "us / block", "Peak", "RMS");
     println!("{:-<22}-+-{:-<12}-+-{:-<9}-+-{:-<9}", "", "", "", "");
 
-    let effects: [(EffectId, &str); NUM_EFFECTS] = [
-        (EffectId::Compressor, "Compressor"),
-        (EffectId::ToneEq, "Tone EQ"),
-        (EffectId::ParametricEq, "Parametric EQ"),
-        (EffectId::PitchOctave, "Pitch / Octave"),
-        (EffectId::DriveSynth, "Drive / Synth"),
-        (EffectId::RingMod, "Ring Mod"),
-        (EffectId::Modulation, "Modulation"),
-        (EffectId::Delay, "Delay"),
-        (EffectId::TapeDelay, "Tape Delay"),
-        (EffectId::Granular, "Granular Freeze"),
-        (EffectId::Reverb, "Reverb"),
-        (EffectId::SpatialH9, "Spatial H9"),
-        (EffectId::Looper, "Looper"),
-    ];
-
-    for (id, label) in effects {
+    // Per-effect cost is read straight from the registry, so new effects are benchmarked
+    // automatically. Each row enables exactly one effect; "all bypassed" is the engine floor.
+    let mut worst_single = 0.0_f64;
+    {
         let mut engine = DspEngine::new(sr as f32);
         engine.set_gate_enabled(false);
-        for i in 0..NUM_EFFECTS {
-            engine.set_effect_bypass(i as u8, true);
-        }
-        engine.set_effect_bypass(id as u8, false);
-        let (us, peak, rms) = bench_effect(label, &mut engine, &samples);
-        println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", label, us, peak, rms);
-        assert!(us < REALTIME_BUDGET_US, "{} exceeded real-time deadline!", label);
+        let (us, peak, rms) = bench_effect("all bypassed", &mut engine, &samples);
+        println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", "(all bypassed)", us, peak, rms);
+    }
+    for spec in EFFECT_SPECS.iter() {
+        let mut engine = DspEngine::new(sr as f32);
+        engine.set_gate_enabled(false);
+        engine.set_effect_bypass(spec.id as u8, false);
+        let (us, peak, rms) = bench_effect(spec.label, &mut engine, &samples);
+        println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", spec.label, us, peak, rms);
+        assert!(us < REALTIME_BUDGET_US * 0.12, "{} uses more than 12% of the real-time budget!", spec.label);
+        worst_single = worst_single.max(us);
     }
 
-    // Full 13-effect chain benchmark
+    // Full chain with every effect enabled, at several sample rates.
+    println!("{:-<22}-+-{:-<12}-+-{:-<9}-+-{:-<9}", "", "", "", "");
     let mut full_engine = DspEngine::new(sr as f32);
+    for &rate in &[44_100_u32, 48_000, 96_000] {
+        let sig = if rate == sr { samples.clone() } else { synth_brass_test_signal(rate as f32, 2.0) };
+        let mut e = DspEngine::new(rate as f32);
+        e.set_gate_enabled(false);
+        for i in 0..NUM_EFFECTS {
+            e.set_effect_bypass(i as u8, false);
+        }
+        let budget = (BLOCK_SIZE as f64 / rate as f64) * 1_000_000.0;
+        let (us, peak, rms) = bench_effect("Full chain", &mut e, &sig);
+        println!(
+            "{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}   ({:.1}% of {:.0} us budget)",
+            format!("Full chain @ {} Hz", rate), us, peak, rms, 100.0 * us / budget, budget
+        );
+        assert!(us < budget * 0.5, "Full chain at {} Hz uses more than 50% of the budget!", rate);
+    }
+    println!("Engine latency (look-ahead limiter): {} samples", full_engine.latency_samples());
     full_engine.set_gate_enabled(false);
     for i in 0..NUM_EFFECTS {
         full_engine.set_effect_bypass(i as u8, false);
     }
-    let (us, peak, rms) = bench_effect("Full 13-Effect Chain", &mut full_engine, &samples);
-    println!("{:-<22}-+-{:-<12}-+-{:-<9}-+-{:-<9}", "", "", "", "");
-    println!("{:<22} | {:>9.2} us | {:>9.4} | {:>9.4}", "Full 13-Effect Chain", us, peak, rms);
-    assert!(us < REALTIME_BUDGET_US, "Full chain exceeded real-time deadline!");
+    println!("Worst single effect: {:.2} us", worst_single);
 
     if args.len() > 2 {
         // Optional 2nd arg: write processed WAV out for listening inspection

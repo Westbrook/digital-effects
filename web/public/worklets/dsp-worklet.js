@@ -13,6 +13,9 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
     this.probeElapsedSamples = 0;
     this.probeTimeoutSamples = Math.floor(sampleRate * 0.6);
 
+    // name -> [effectId, paramId], generated from the Rust schema (dsp-schema.json).
+    this.paramMap = options?.processorOptions?.paramMap ?? {};
+
     const wasmBytes = options?.processorOptions?.wasmBytes;
     if (wasmBytes) {
       this.initWasm(wasmBytes);
@@ -23,13 +26,8 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'param' && this.ready) {
         this.applyParam(msg.name, msg.value);
-      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order) && msg.order.length === 13) {
-        this.wasm.dsp_set_chain_order_13(
-          msg.order[0], msg.order[1], msg.order[2],
-          msg.order[3], msg.order[4], msg.order[5],
-          msg.order[6], msg.order[7], msg.order[8],
-          msg.order[9], msg.order[10], msg.order[11], msg.order[12]
-        );
+      } else if (msg.type === 'chain-order' && this.ready && Array.isArray(msg.order)) {
+        this.applyChainOrder(msg.order);
       } else if (msg.type === 'effect-bypass' && this.ready) {
         this.wasm.dsp_set_effect_bypass(msg.effectId, msg.bypassed ? 1 : 0);
       } else if (msg.type === 'clear-effect' && this.ready) {
@@ -69,95 +67,22 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
     }
   }
 
+  /** Generic parameter entry point: the Rust registry owns every name, id and range. */
   applyParam(name, value) {
-    switch (name) {
-      case 'inputTrimDb': this.wasm.dsp_set_input_trim_db(value); break;
-      case 'outputGainDb': this.wasm.dsp_set_output_gain_db(value); break;
-      case 'hpfHz': this.wasm.dsp_set_hpf_hz(value); break;
-      case 'gateThresholdDb': this.wasm.dsp_set_gate_threshold_db(value); break;
-      case 'gateEnabled': this.wasm.dsp_set_gate_enabled(value ? 1 : 0); break;
-      case 'bypass': this.wasm.dsp_set_bypass(value ? 1 : 0); break;
-      case 'panicMute': this.wasm.dsp_set_panic_mute(value ? 1 : 0); break;
-      case 'pitchSemitones': this.wasm.dsp_pitch_set_semitones(value); break;
-      case 'pitchBlend': this.wasm.dsp_pitch_set_blend(value); break;
-      case 'pitchToneHz': this.wasm.dsp_pitch_set_tone_hz(value); break;
-      case 'ringFreqHz': this.wasm.dsp_ring_set_freq_hz(value); break;
-      case 'ringWaveform': this.wasm.dsp_ring_set_waveform(value); break;
-      case 'ringEnvMod': this.wasm.dsp_ring_set_env_mod(value); break;
-      case 'ringBlend': this.wasm.dsp_ring_set_blend(value); break;
-      case 'reverbDecay': this.wasm.dsp_reverb_set_decay(value); break;
-      case 'reverbDamping': this.wasm.dsp_reverb_set_damping(value); break;
-      case 'reverbPreDelayMs': this.wasm.dsp_reverb_set_pre_delay_ms(value); break;
-      case 'reverbModDepth': this.wasm.dsp_reverb_set_mod_depth(value); break;
-      case 'reverbBlend': this.wasm.dsp_reverb_set_blend(value); break;
-      case 'reverbTrails': this.wasm.dsp_reverb_set_trails(value ? 1 : 0); break;
-      case 'granularMode': this.wasm.dsp_granular_set_mode(value); break;
-      case 'granularBlend': this.wasm.dsp_granular_set_blend(value); break;
-      case 'granularFeedback': this.wasm.dsp_granular_set_feedback(value); break;
-      case 'granularDelayPitch': this.wasm.dsp_granular_set_delay_pitch(value); break;
-      case 'granularParam': this.wasm.dsp_granular_set_param(value); break;
-      case 'granularChop': this.wasm.dsp_granular_set_chop(value); break;
-      case 'granularFreeze': this.wasm.dsp_granular_set_freeze(value ? 1 : 0); break;
-      case 'granularTrails': this.wasm.dsp_granular_set_trails(value ? 1 : 0); break;
-      case 'compSustain': this.wasm.dsp_comp_set_sustain(value); break;
-      case 'compAttackMs': this.wasm.dsp_comp_set_attack_ms(value); break;
-      case 'compLevelDb': this.wasm.dsp_comp_set_level_db(value); break;
-      case 'compBlend': this.wasm.dsp_comp_set_blend(value); break;
-      case 'eqLowDb': this.wasm.dsp_eq_set_low_db(value); break;
-      case 'eqMidDb': this.wasm.dsp_eq_set_mid_db(value); break;
-      case 'eqHighDb': this.wasm.dsp_eq_set_high_db(value); break;
-      case 'eqVoicing': this.wasm.dsp_eq_set_voicing(value); break;
-      case 'driveMode': this.wasm.dsp_drive_set_mode(value); break;
-      case 'driveAmount': this.wasm.dsp_drive_set_drive(value); break;
-      case 'driveToneHz': this.wasm.dsp_drive_set_tone_hz(value); break;
-      case 'driveBlend': this.wasm.dsp_drive_set_blend(value); break;
-      case 'modMode': this.wasm.dsp_mod_set_mode(value); break;
-      case 'modRateHz': this.wasm.dsp_mod_set_rate_hz(value); break;
-      case 'modDepth': this.wasm.dsp_mod_set_depth(value); break;
-      case 'modFeedback': this.wasm.dsp_mod_set_feedback(value); break;
-      case 'modBlend': this.wasm.dsp_mod_set_blend(value); break;
-      case 'delayTimeMs': this.wasm.dsp_delay_set_time_ms(value); break;
-      case 'delayFeedback': this.wasm.dsp_delay_set_feedback(value); break;
-      case 'delayToneHz': this.wasm.dsp_delay_set_tone_hz(value); break;
-      case 'delayBlend': this.wasm.dsp_delay_set_blend(value); break;
-      case 'delayTrails': this.wasm.dsp_delay_set_trails(value ? 1 : 0); break;
-      case 'tapeHeadMode': this.wasm.dsp_tape_set_head_mode(value); break;
-      case 'tapeTimeMs': this.wasm.dsp_tape_set_time_ms(value); break;
-      case 'tapeRepeats': this.wasm.dsp_tape_set_repeats(value); break;
-      case 'tapeWowFlutter': this.wasm.dsp_tape_set_wow_flutter(value); break;
-      case 'tapeAge': this.wasm.dsp_tape_set_tape_age(value); break;
-      case 'tapeBlend': this.wasm.dsp_tape_set_blend(value); break;
-      case 'tapeTrails': this.wasm.dsp_tape_set_trails(value ? 1 : 0); break;
-      case 'h9Mode': this.wasm.dsp_h9_set_mode(value); break;
-      case 'h9Size': this.wasm.dsp_h9_set_size(value); break;
-      case 'h9Decay': this.wasm.dsp_h9_set_decay(value); break;
-      case 'h9PitchAmount': this.wasm.dsp_h9_set_pitch_amount(value); break;
-      case 'h9ModDepth': this.wasm.dsp_h9_set_mod_depth(value); break;
-      case 'h9ToneHz': this.wasm.dsp_h9_set_tone_hz(value); break;
-      case 'h9Blend': this.wasm.dsp_h9_set_blend(value); break;
-      case 'h9Trails': this.wasm.dsp_h9_set_trails(value ? 1 : 0); break;
-      case 'looperSync': this.wasm.dsp_looper_set_sync(value ? 1 : 0); break;
-      case 'looperDubFeedback': this.wasm.dsp_looper_set_dub_feedback(value); break;
-      case 'looperMix': this.wasm.dsp_looper_set_mix(value); break;
-      case 'looperTrack0Level': this.wasm.dsp_looper_set_track_level(0, value); break;
-      case 'looperTrack1Level': this.wasm.dsp_looper_set_track_level(1, value); break;
-      case 'looperTrack0Rev': this.wasm.dsp_looper_set_track_reverse(0, value ? 1 : 0); break;
-      case 'looperTrack1Rev': this.wasm.dsp_looper_set_track_reverse(1, value ? 1 : 0); break;
-      case 'looperTrack0Half': this.wasm.dsp_looper_set_track_half_speed(0, value ? 1 : 0); break;
-      case 'looperTrack1Half': this.wasm.dsp_looper_set_track_half_speed(1, value ? 1 : 0); break;
-      case 'peqBand0Freq': this.wasm.dsp_peq_set_band_freq(0, value); break;
-      case 'peqBand0Gain': this.wasm.dsp_peq_set_band_gain(0, value); break;
-      case 'peqBand0Q': this.wasm.dsp_peq_set_band_q(0, value); break;
-      case 'peqBand1Freq': this.wasm.dsp_peq_set_band_freq(1, value); break;
-      case 'peqBand1Gain': this.wasm.dsp_peq_set_band_gain(1, value); break;
-      case 'peqBand1Q': this.wasm.dsp_peq_set_band_q(1, value); break;
-      case 'peqBand2Freq': this.wasm.dsp_peq_set_band_freq(2, value); break;
-      case 'peqBand2Gain': this.wasm.dsp_peq_set_band_gain(2, value); break;
-      case 'peqBand2Q': this.wasm.dsp_peq_set_band_q(2, value); break;
-      case 'peqBand3Freq': this.wasm.dsp_peq_set_band_freq(3, value); break;
-      case 'peqBand3Gain': this.wasm.dsp_peq_set_band_gain(3, value); break;
-      case 'peqBand3Q': this.wasm.dsp_peq_set_band_q(3, value); break;
-    }
+    const target = this.paramMap[name];
+    if (!target) return;
+    const v = typeof value === 'boolean' ? (value ? 1 : 0) : Number(value);
+    this.wasm.dsp_set_param(target[0], target[1], v);
+  }
+
+  /** Writes the chain permutation into the module's staging buffer and commits it atomically. */
+  applyChainOrder(order) {
+    const len = order.length;
+    if (len === 0 || len > 64) return;
+    const ptr = this.wasm.dsp_get_chain_buf_ptr();
+    const bytes = new Uint8Array(this.memory.buffer, ptr, len);
+    for (let i = 0; i < len; i++) bytes[i] = order[i] & 0xff;
+    this.wasm.dsp_commit_chain_order(len);
   }
 
   process(inputs, outputs) {

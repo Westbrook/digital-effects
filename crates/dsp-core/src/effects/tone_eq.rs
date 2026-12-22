@@ -1,92 +1,28 @@
-//! 3-Band Tone EQ + ME-50-style Voicing Presets (Flat, Warm Horn, Presence, Sub-Scoop).
-//! Uses 3 biquad filters (Low Shelf @ 130Hz, Peaking Mid @ 850Hz, High Shelf @ 3.5kHz).
+//! 3-Band Tone EQ + ME-50-style voicing presets (Flat, Warm Horn, Presence, Sub-Scoop).
+//!
+//! Low shelf @ 130 Hz, peaking mid @ 850 Hz, high shelf @ 3.5 kHz. Every edit ramps the biquad
+//! coefficients over ~6 ms so dragging a slider never zippers, and flat bands cost nothing.
 
-use core::f32::consts::PI;
-use crate::conditioning::flush_denormal;
+use super::{Effect, ParamSpec};
+use crate::dsp::{Biquad, BypassFader, Coeffs};
 
-#[derive(Copy, Clone)]
-struct Biquad {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
-}
+const P_LOW: u8 = 0;
+const P_MID: u8 = 1;
+const P_HIGH: u8 = 2;
+const P_VOICING: u8 = 3;
 
-impl Biquad {
-    const fn identity() -> Self {
-        Self {
-            b0: 1.0,
-            b1: 0.0,
-            b2: 0.0,
-            a1: 0.0,
-            a2: 0.0,
-            z1: 0.0,
-            z2: 0.0,
-        }
-    }
+pub const PARAMS: &[ParamSpec] = &[
+    ParamSpec::float("eqLowDb", P_LOW, -12.0, 12.0, 0.0),
+    ParamSpec::float("eqMidDb", P_MID, -12.0, 12.0, 0.0),
+    ParamSpec::float("eqHighDb", P_HIGH, -12.0, 12.0, 0.0),
+    ParamSpec::choice("eqVoicing", P_VOICING, 3, 0),
+];
 
-    fn reset(&mut self) {
-        self.z1 = 0.0;
-        self.z2 = 0.0;
-    }
-
-    fn set_peaking(&mut self, sr: f32, freq: f32, q: f32, gain_db: f32) {
-        let a = 10.0_f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sr;
-        let alpha = w0.sin() / (2.0 * q);
-        let cos_w0 = w0.cos();
-        let a0_inv = 1.0 / (1.0 + alpha / a);
-
-        self.b0 = (1.0 + alpha * a) * a0_inv;
-        self.b1 = (-2.0 * cos_w0) * a0_inv;
-        self.b2 = (1.0 - alpha * a) * a0_inv;
-        self.a1 = (-2.0 * cos_w0) * a0_inv;
-        self.a2 = (1.0 - alpha / a) * a0_inv;
-    }
-
-    fn set_low_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
-        let a = 10.0_f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sr;
-        let cos_w0 = w0.cos();
-        let sin_w0 = w0.sin();
-        let alpha = sin_w0 * 0.5 * 2.0_f32.sqrt();
-        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
-        let a0_inv = 1.0 / ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha);
-
-        self.b0 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha)) * a0_inv;
-        self.b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0)) * a0_inv;
-        self.b2 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha)) * a0_inv;
-        self.a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cos_w0)) * a0_inv;
-        self.a2 = ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha) * a0_inv;
-    }
-
-    fn set_high_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
-        let a = 10.0_f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sr;
-        let cos_w0 = w0.cos();
-        let sin_w0 = w0.sin();
-        let alpha = sin_w0 * 0.5 * 2.0_f32.sqrt();
-        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
-        let a0_inv = 1.0 / ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha);
-
-        self.b0 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha)) * a0_inv;
-        self.b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0)) * a0_inv;
-        self.b2 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha)) * a0_inv;
-        self.a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cos_w0)) * a0_inv;
-        self.a2 = ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha) * a0_inv;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = flush_denormal(self.b1 * x - self.a1 * y + self.z2);
-        self.z2 = flush_denormal(self.b2 * x - self.a2 * y);
-        y
-    }
-}
+const LOW_HZ: f32 = 130.0;
+const MID_HZ: f32 = 850.0;
+const MID_Q: f32 = 0.9;
+const HIGH_HZ: f32 = 3500.0;
+const SHELF_Q: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
 pub struct ToneEq {
     sample_rate: f32,
@@ -97,24 +33,24 @@ pub struct ToneEq {
     mid_db: f32,
     high_db: f32,
     voicing: u8, // 0: Flat, 1: Warm, 2: Presence, 3: Sub-Scoop
-    pub bypassed: bool,
+    bypass: BypassFader,
 }
 
 impl ToneEq {
     pub fn new(sample_rate: f32) -> Self {
-        let mut eq = Self {
-            sample_rate: sample_rate.max(8000.0),
-            low: Biquad::identity(),
-            mid: Biquad::identity(),
-            high: Biquad::identity(),
+        let sr = sample_rate.max(8000.0);
+        let ramp = (0.006 * sr) as u32;
+        Self {
+            sample_rate: sr,
+            low: Biquad::identity(ramp),
+            mid: Biquad::identity(ramp),
+            high: Biquad::identity(ramp),
             low_db: 0.0,
             mid_db: 0.0,
             high_db: 0.0,
             voicing: 0,
-            bypassed: true,
-        };
-        eq.update_filters();
-        eq
+            bypass: BypassFader::new(sr, 5.0, 0),
+        }
     }
 
     pub fn set_low_db(&mut self, db: f32) {
@@ -137,31 +73,113 @@ impl ToneEq {
         self.update_filters();
     }
 
-    fn update_filters(&mut self) {
-        let (v_low, v_mid, v_high) = match self.voicing {
-            1 => (3.5, -1.5, -3.0),  // Warm Horn
-            2 => (-1.5, 2.5, 4.0),   // Presence Cut
-            3 => (-4.0, -3.0, 2.0),  // Sub-Scoop
-            _ => (0.0, 0.0, 0.0),    // Flat
-        };
-        self.low.set_low_shelf(self.sample_rate, 130.0, (self.low_db + v_low).clamp(-15.0, 15.0));
-        self.mid.set_peaking(self.sample_rate, 850.0, 0.9, (self.mid_db + v_mid).clamp(-15.0, 15.0));
-        self.high.set_high_shelf(self.sample_rate, 3500.0, (self.high_db + v_high).clamp(-15.0, 15.0));
+    fn voicing_offsets(&self) -> (f32, f32, f32) {
+        match self.voicing {
+            1 => (3.5, -1.5, -3.0), // Warm Horn
+            2 => (-1.5, 2.5, 4.0),  // Presence
+            3 => (-4.0, -3.0, 2.0), // Sub-Scoop
+            _ => (0.0, 0.0, 0.0),   // Flat
+        }
     }
 
-    pub fn reset(&mut self) {
+    fn update_filters(&mut self) {
+        let (vl, vm, vh) = self.voicing_offsets();
+        let sr = self.sample_rate;
+        self.low.set_target(Coeffs::low_shelf(sr, LOW_HZ, SHELF_Q, (self.low_db + vl).clamp(-15.0, 15.0)));
+        self.mid.set_target(Coeffs::peaking(sr, MID_HZ, MID_Q, (self.mid_db + vm).clamp(-15.0, 15.0)));
+        self.high.set_target(Coeffs::high_shelf(sr, HIGH_HZ, SHELF_Q, (self.high_db + vh).clamp(-15.0, 15.0)));
+    }
+
+    /// Combined magnitude response in dB at `freq` Hz (target coefficients), for UI/tests.
+    pub fn response_db(&self, freq: f32) -> f32 {
+        let (vl, vm, vh) = self.voicing_offsets();
+        let sr = self.sample_rate;
+        let m = Coeffs::low_shelf(sr, LOW_HZ, SHELF_Q, (self.low_db + vl).clamp(-15.0, 15.0)).magnitude(sr, freq)
+            * Coeffs::peaking(sr, MID_HZ, MID_Q, (self.mid_db + vm).clamp(-15.0, 15.0)).magnitude(sr, freq)
+            * Coeffs::high_shelf(sr, HIGH_HZ, SHELF_Q, (self.high_db + vh).clamp(-15.0, 15.0)).magnitude(sr, freq);
+        20.0 * m.max(1.0e-9).log10()
+    }
+}
+
+impl Effect for ToneEq {
+    fn process_block(&mut self, buf: &mut [f32]) {
+        if self.bypass.is_dry() {
+            return;
+        }
+        for s in buf.iter_mut() {
+            let lvl = self.bypass.next_level();
+            let x = *s;
+            let mut y = x;
+            if !self.low.is_idle_identity() {
+                y = self.low.process(y);
+            }
+            if !self.mid.is_idle_identity() {
+                y = self.mid.process(y);
+            }
+            if !self.high.is_idle_identity() {
+                y = self.high.process(y);
+            }
+            *s = x + lvl * (y - x);
+        }
+    }
+
+    fn reset(&mut self) {
         self.low.reset();
         self.mid.reset();
         self.high.reset();
     }
 
-    #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        if self.bypassed {
-            return x;
+    fn set_bypassed(&mut self, bypassed: bool) {
+        self.bypass.set_bypassed(bypassed);
+    }
+
+    fn is_bypassed(&self) -> bool {
+        self.bypass.is_bypassed()
+    }
+
+    fn set_param(&mut self, param: u8, value: f32) {
+        if !value.is_finite() {
+            return;
         }
-        let y1 = self.low.process(x);
-        let y2 = self.mid.process(y1);
-        self.high.process(y2)
+        match param {
+            P_LOW => self.set_low_db(value),
+            P_MID => self.set_mid_db(value),
+            P_HIGH => self.set_high_db(value),
+            P_VOICING => self.set_voicing(value.round().max(0.0) as u8),
+            _ => {}
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.bypass.is_dry()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_matches_requested_gains() {
+        let mut eq = ToneEq::new(48_000.0);
+        eq.set_low_db(6.0);
+        eq.set_high_db(-6.0);
+        assert!((eq.response_db(30.0) - 6.0).abs() < 0.5);
+        assert!((eq.response_db(18_000.0) + 6.0).abs() < 0.8);
+        assert!(eq.response_db(850.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn flat_settings_are_bit_transparent() {
+        let mut eq = ToneEq::new(48_000.0);
+        eq.set_bypassed(false);
+        let mut buf: Vec<f32> = (0..512).map(|i| (i as f32 * 0.1).sin()).collect();
+        let orig = buf.clone();
+        for _ in 0..200 {
+            let mut b = orig.clone();
+            eq.process_block(&mut b);
+            assert_eq!(b, orig);
+        }
+        let _ = &mut buf;
     }
 }

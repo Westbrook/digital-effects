@@ -1,174 +1,204 @@
-//! Deep 4-Band Parametric EQ (Low Shelf, Low-Mid Bell, High-Mid Bell, High Shelf).
-//! Uses RBJ Audio EQ Cookbook biquad filters with per-sample Direct Form II Transposed processing.
+//! Deep 4-band parametric EQ (low shelf, two bells, high shelf) built on RBJ-cookbook biquads.
+//!
+//! Coefficients ramp over ~8 ms on every edit (no zipper noise while dragging the curve), bands
+//! sitting at 0 dB are skipped entirely, and [`ParametricEq::response_db`] exposes the exact
+//! analytic response so the UI curve and the DSP can never disagree.
 
-use crate::conditioning::flush_denormal;
-use core::f32::consts::PI;
+use super::{Effect, ParamSpec};
+use crate::dsp::{Biquad, BypassFader, Coeffs};
 
-#[derive(Copy, Clone)]
+pub const NUM_BANDS: usize = 4;
+
+const fn band_params(
+    f: &'static str,
+    g: &'static str,
+    q: &'static str,
+    base: u8,
+    freq: f32,
+    qd: f32,
+) -> [ParamSpec; 3] {
+    [
+        ParamSpec::float(f, base, 25.0, 20_000.0, freq),
+        ParamSpec::float(g, base + 1, -15.0, 15.0, 0.0),
+        ParamSpec::float(q, base + 2, 0.35, 10.0, qd),
+    ]
+}
+
+const B0: [ParamSpec; 3] = band_params("peqBand0Freq", "peqBand0Gain", "peqBand0Q", 0, 110.0, 0.75);
+const B1: [ParamSpec; 3] = band_params("peqBand1Freq", "peqBand1Gain", "peqBand1Q", 3, 420.0, 1.4);
+const B2: [ParamSpec; 3] = band_params("peqBand2Freq", "peqBand2Gain", "peqBand2Q", 6, 1800.0, 1.4);
+const B3: [ParamSpec; 3] = band_params("peqBand3Freq", "peqBand3Gain", "peqBand3Q", 9, 4800.0, 0.75);
+
+pub const PARAMS: &[ParamSpec] = &[
+    B0[0], B0[1], B0[2], B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B3[0], B3[1], B3[2],
+];
+
+#[derive(Copy, Clone, PartialEq)]
 enum BandType {
     LowShelf,
     Peaking,
     HighShelf,
 }
 
-#[derive(Copy, Clone)]
 struct EqBand {
-    band_type: BandType,
+    kind: BandType,
     freq_hz: f32,
     gain_db: f32,
     q: f32,
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
+    filter: Biquad,
 }
 
 impl EqBand {
-    fn new(band_type: BandType, freq_hz: f32, gain_db: f32, q: f32, sample_rate: f32) -> Self {
-        let mut band = Self {
-            band_type,
-            freq_hz,
-            gain_db,
-            q,
-            b0: 1.0,
-            b1: 0.0,
-            b2: 0.0,
-            a1: 0.0,
-            a2: 0.0,
-            z1: 0.0,
-            z2: 0.0,
-        };
-        band.update(sample_rate);
-        band
+    fn new(kind: BandType, freq_hz: f32, q: f32, ramp: u32) -> Self {
+        Self { kind, freq_hz, gain_db: 0.0, q, filter: Biquad::identity(ramp) }
     }
 
-    fn reset(&mut self) {
-        self.z1 = 0.0;
-        self.z2 = 0.0;
-    }
-
-    fn update(&mut self, sample_rate: f32) {
-        let sr = sample_rate.max(8000.0);
+    fn coeffs(&self, sr: f32) -> Coeffs {
         let freq = self.freq_hz.clamp(25.0, sr * 0.45);
-        let db = self.gain_db.clamp(-15.0, 15.0);
+        let gain = self.gain_db.clamp(-15.0, 15.0);
         let q = self.q.clamp(0.35, 10.0);
-
-        let a = 10.0_f32.powf(db / 40.0);
-        let w0 = 2.0 * PI * freq / sr;
-        let cos_w0 = w0.cos();
-        let sin_w0 = w0.sin();
-        let alpha = sin_w0 / (2.0 * q);
-
-        let (b0, b1, b2, a0, a1, a2) = match self.band_type {
-            BandType::Peaking => (
-                1.0 + alpha * a,
-                -2.0 * cos_w0,
-                1.0 - alpha * a,
-                1.0 + alpha / a,
-                -2.0 * cos_w0,
-                1.0 - alpha / a,
-            ),
-            BandType::LowShelf => {
-                let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
-                (
-                    a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
-                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0),
-                    a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
-                    (a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
-                    -2.0 * ((a - 1.0) + (a + 1.0) * cos_w0),
-                    (a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
-                )
-            }
-            BandType::HighShelf => {
-                let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
-                (
-                    a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
-                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0),
-                    a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
-                    (a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
-                    2.0 * ((a - 1.0) - (a + 1.0) * cos_w0),
-                    (a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
-                )
-            }
-        };
-
-        let inv_a0 = 1.0 / a0;
-        self.b0 = b0 * inv_a0;
-        self.b1 = b1 * inv_a0;
-        self.b2 = b2 * inv_a0;
-        self.a1 = a1 * inv_a0;
-        self.a2 = a2 * inv_a0;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = flush_denormal(self.b1 * x - self.a1 * y + self.z2);
-        self.z2 = flush_denormal(self.b2 * x - self.a2 * y);
-        y
+        match self.kind {
+            BandType::LowShelf => Coeffs::low_shelf(sr, freq, q, gain),
+            BandType::Peaking => Coeffs::peaking(sr, freq, q, gain),
+            BandType::HighShelf => Coeffs::high_shelf(sr, freq, q, gain),
+        }
     }
 }
 
 pub struct ParametricEq {
     sample_rate: f32,
-    bands: [EqBand; 4],
-    pub bypassed: bool,
+    bands: [EqBand; NUM_BANDS],
+    bypass: BypassFader,
 }
 
 impl ParametricEq {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8000.0);
+        let ramp = (0.008 * sr) as u32;
         Self {
             sample_rate: sr,
             bands: [
-                EqBand::new(BandType::LowShelf, 110.0, 0.0, 0.75, sr),
-                EqBand::new(BandType::Peaking, 420.0, 0.0, 1.4, sr),
-                EqBand::new(BandType::Peaking, 1800.0, 0.0, 1.4, sr),
-                EqBand::new(BandType::HighShelf, 4800.0, 0.0, 0.75, sr),
+                EqBand::new(BandType::LowShelf, 110.0, 0.75, ramp),
+                EqBand::new(BandType::Peaking, 420.0, 1.4, ramp),
+                EqBand::new(BandType::Peaking, 1800.0, 1.4, ramp),
+                EqBand::new(BandType::HighShelf, 4800.0, 0.75, ramp),
             ],
-            bypassed: true,
+            bypass: BypassFader::new(sr, 5.0, 0),
         }
     }
 
+    fn refresh(&mut self, band: usize) {
+        let c = self.bands[band].coeffs(self.sample_rate);
+        self.bands[band].filter.set_target(c);
+    }
+
     pub fn set_band_freq(&mut self, band: usize, freq_hz: f32) {
-        if band < 4 {
+        if band < NUM_BANDS && freq_hz.is_finite() {
             self.bands[band].freq_hz = freq_hz;
-            self.bands[band].update(self.sample_rate);
+            self.refresh(band);
         }
     }
 
     pub fn set_band_gain(&mut self, band: usize, gain_db: f32) {
-        if band < 4 {
+        if band < NUM_BANDS && gain_db.is_finite() {
             self.bands[band].gain_db = gain_db;
-            self.bands[band].update(self.sample_rate);
+            self.refresh(band);
         }
     }
 
     pub fn set_band_q(&mut self, band: usize, q: f32) {
-        if band < 4 {
+        if band < NUM_BANDS && q.is_finite() {
             self.bands[band].q = q;
-            self.bands[band].update(self.sample_rate);
+            self.refresh(band);
         }
     }
 
-    pub fn reset(&mut self) {
+    /// Exact combined magnitude response (dB) of the target curve at `freq` Hz.
+    pub fn response_db(&self, freq: f32) -> f32 {
+        let mut m = 1.0_f32;
+        for b in &self.bands {
+            m *= b.coeffs(self.sample_rate).magnitude(self.sample_rate, freq);
+        }
+        20.0 * m.max(1.0e-9).log10()
+    }
+}
+
+impl Effect for ParametricEq {
+    fn process_block(&mut self, buf: &mut [f32]) {
+        if self.bypass.is_dry() {
+            return;
+        }
+        for s in buf.iter_mut() {
+            let lvl = self.bypass.next_level();
+            let x = *s;
+            let mut y = x;
+            for b in self.bands.iter_mut() {
+                if !b.filter.is_idle_identity() {
+                    y = b.filter.process(y);
+                }
+            }
+            *s = x + lvl * (y - x);
+        }
+    }
+
+    fn reset(&mut self) {
         for b in &mut self.bands {
-            b.reset();
+            b.filter.reset();
         }
     }
 
-    #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        if self.bypassed {
-            return x;
+    fn set_bypassed(&mut self, bypassed: bool) {
+        self.bypass.set_bypassed(bypassed);
+    }
+
+    fn is_bypassed(&self) -> bool {
+        self.bypass.is_bypassed()
+    }
+
+    fn set_param(&mut self, param: u8, value: f32) {
+        if !value.is_finite() {
+            return;
         }
-        let mut s = x;
-        s = self.bands[0].process(s);
-        s = self.bands[1].process(s);
-        s = self.bands[2].process(s);
-        self.bands[3].process(s)
+        let band = (param / 3) as usize;
+        match param % 3 {
+            0 => self.set_band_freq(band, value),
+            1 => self.set_band_gain(band, value),
+            _ => self.set_band_q(band, value),
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.bypass.is_dry()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_hits_requested_peak_gain() {
+        let mut eq = ParametricEq::new(48_000.0);
+        eq.set_band_freq(2, 2_000.0);
+        eq.set_band_gain(2, 9.0);
+        eq.set_band_q(2, 2.0);
+        assert!((eq.response_db(2_000.0) - 9.0).abs() < 0.05);
+        assert!(eq.response_db(100.0).abs() < 0.6);
+    }
+
+    #[test]
+    fn measured_gain_matches_analytic_response() {
+        let sr = 48_000.0;
+        let mut eq = ParametricEq::new(sr);
+        eq.set_bypassed(false);
+        eq.set_band_freq(1, 500.0);
+        eq.set_band_gain(1, -10.0);
+        eq.set_band_q(1, 1.0);
+        let f = 500.0_f32;
+        let mut buf: Vec<f32> = (0..48_000).map(|i| 0.1 * (2.0 * core::f32::consts::PI * f * i as f32 / sr).sin()).collect();
+        eq.process_block(&mut buf);
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+        let measured = 20.0 * (rms(&buf[24_000..]) / (0.1 / 2.0_f32.sqrt())).log10();
+        assert!((measured - eq.response_db(f)).abs() < 0.1, "measured {measured}");
     }
 }
