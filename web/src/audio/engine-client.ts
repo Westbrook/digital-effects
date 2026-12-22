@@ -1,0 +1,291 @@
+export interface MeterSnapshot {
+  inputPeak: number;
+  outputPeak: number;
+  inputRms: number;
+  outputRms: number;
+  clipped: boolean;
+  gateOpen: boolean;
+}
+
+export interface AudioDiagnostics {
+  sampleRate: number;
+  baseLatencyMs: number | null;
+  outputLatencyMs: number | null;
+  estimatedRoundTripMs: number | null;
+  micLabel: string | null;
+  echoCancellation: boolean | null;
+  noiseSuppression: boolean | null;
+  autoGainControl: boolean | null;
+}
+
+export type InputSourceMode = 'mic' | 'synth' | 'file';
+
+export class DspEngineClient {
+  private ctx: AudioContext | null = null;
+  private worklet: AudioWorkletNode | null = null;
+  private micStream: MediaStream | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
+
+  // Test audio sources
+  private synthTimer: number | null = null;
+  private synthGain: GainNode | null = null;
+  private fileBuffer: AudioBuffer | null = null;
+  private fileSource: AudioBufferSourceNode | null = null;
+
+  public onMeters?: (meters: MeterSnapshot) => void;
+  public onDiagnostics?: (diag: AudioDiagnostics) => void;
+  public onLatencyResult?: (result: { latencyMs: number; samples: number } | null) => void;
+  public onStatus?: (status: string) => void;
+
+  private activeSource: InputSourceMode = 'mic';
+  private isPlayingTest = false;
+
+  async start(): Promise<void> {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume();
+      }
+      return;
+    }
+
+    this.onStatus?.('Initializing AudioContext & WASM DSP...');
+
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    this.ctx = ctx;
+
+    const wasmResp = await fetch('/dsp_core.wasm');
+    if (!wasmResp.ok) {
+      throw new Error(`Failed to fetch dsp_core.wasm (${wasmResp.status})`);
+    }
+    const wasmBytes = await wasmResp.arrayBuffer();
+
+    await ctx.audioWorklet.addModule('/worklets/dsp-worklet.js');
+
+    const worklet = new AudioWorkletNode(ctx, 'trombone-dsp-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+      processorOptions: { wasmBytes },
+    });
+
+    worklet.port.onmessage = (event) => {
+      const msg = event.data;
+      if (!msg) return;
+      if (msg.type === 'meters') {
+        this.onMeters?.(msg as MeterSnapshot);
+      } else if (msg.type === 'ready') {
+        this.onStatus?.(`DSP Engine Ready @ ${msg.sampleRate} Hz`);
+        this.emitDiagnostics();
+      } else if (msg.type === 'latency-result') {
+        this.onLatencyResult?.({ latencyMs: msg.latencyMs, samples: msg.samples });
+      } else if (msg.type === 'latency-timeout') {
+        this.onLatencyResult?.(null);
+      } else if (msg.type === 'error') {
+        this.onStatus?.(`Worklet error: ${msg.message}`);
+      }
+    };
+
+    worklet.connect(ctx.destination);
+    this.worklet = worklet;
+
+    // Boot muted by default for headphone/mic safety until user enables monitoring or tests
+    this.setParam('panicMute', false);
+    this.setParam('outputGainDb', -60);
+
+    await this.enableMic();
+    this.emitDiagnostics();
+  }
+
+  async enableMic(): Promise<void> {
+    if (!this.ctx || !this.worklet) return;
+    this.stopTestAudio();
+    this.activeSource = 'mic';
+
+    if (!this.micStream) {
+      this.micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1,
+        },
+        video: false,
+      });
+    }
+
+    if (!this.micSource) {
+      this.micSource = this.ctx.createMediaStreamSource(this.micStream);
+    }
+
+    this.micSource.disconnect();
+    this.micSource.connect(this.worklet);
+    this.emitDiagnostics();
+  }
+
+  async setInputSource(mode: InputSourceMode): Promise<void> {
+    if (!this.ctx || !this.worklet) return;
+    this.activeSource = mode;
+
+    if (mode === 'mic') {
+      await this.enableMic();
+      return;
+    }
+
+    if (this.micSource) {
+      this.micSource.disconnect();
+    }
+
+    if (mode === 'synth') {
+      this.startSynthLoop();
+    } else if (mode === 'file') {
+      this.stopSynthLoop();
+      if (this.fileBuffer) {
+        this.startFileLoop();
+      }
+    }
+  }
+
+  async loadAudioFile(file: File): Promise<string> {
+    if (!this.ctx) {
+      await this.start();
+    }
+    const buf = await file.arrayBuffer();
+    this.fileBuffer = await this.ctx!.decodeAudioData(buf);
+    if (this.activeSource === 'file') {
+      this.startFileLoop();
+    }
+    return `${file.name} (${this.fileBuffer.duration.toFixed(1)}s)`;
+  }
+
+  private startFileLoop(): void {
+    if (!this.ctx || !this.worklet || !this.fileBuffer) return;
+    this.stopFileLoop();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.fileBuffer;
+    src.loop = true;
+    src.connect(this.worklet);
+    src.start();
+    this.fileSource = src;
+    this.isPlayingTest = true;
+  }
+
+  private stopFileLoop(): void {
+    if (this.fileSource) {
+      try {
+        this.fileSource.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      this.fileSource.disconnect();
+      this.fileSource = null;
+    }
+  }
+
+  private startSynthLoop(): void {
+    if (!this.ctx || !this.worklet) return;
+    this.stopSynthLoop();
+
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    // Brass-like sawtooth + warm lowpass formant envelope
+    osc.type = 'sawtooth';
+    filter.type = 'lowpass';
+    filter.frequency.value = 850;
+    filter.Q.value = 1.4;
+    gain.gain.value = 0;
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.worklet);
+    osc.start();
+    this.synthGain = gain;
+    this.isPlayingTest = true;
+
+    // Bb2 - D3 - F3 - Bb3 trombone arpeggio
+    const notes = [116.54, 146.83, 174.61, 233.08];
+    let step = 0;
+
+    const triggerNote = () => {
+      if (!this.ctx || !this.isPlayingTest || this.activeSource !== 'synth') return;
+      const now = ctx.currentTime;
+      const freq = notes[step % notes.length];
+      step++;
+      osc.frequency.setValueAtTime(freq, now);
+      filter.frequency.setValueAtTime(320, now);
+      filter.frequency.exponentialRampToValueAtTime(1400, now + 0.08);
+      filter.frequency.exponentialRampToValueAtTime(650, now + 0.55);
+
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.28, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    };
+
+    triggerNote();
+    this.synthTimer = window.setInterval(triggerNote, 800);
+    (gain as unknown as { _osc?: OscillatorNode })._osc = osc;
+  }
+
+  private stopSynthLoop(): void {
+    if (this.synthTimer !== null) {
+      clearInterval(this.synthTimer);
+      this.synthTimer = null;
+    }
+    if (this.synthGain) {
+      const osc = (this.synthGain as unknown as { _osc?: OscillatorNode })._osc;
+      if (osc) {
+        try {
+          osc.stop();
+        } catch {
+          // ignore
+        }
+        osc.disconnect();
+      }
+      this.synthGain.disconnect();
+      this.synthGain = null;
+    }
+  }
+
+  stopTestAudio(): void {
+    this.isPlayingTest = false;
+    this.stopSynthLoop();
+    this.stopFileLoop();
+  }
+
+  setParam(name: string, value: number | boolean): void {
+    this.worklet?.port.postMessage({ type: 'param', name, value });
+  }
+
+  triggerLoopbackProbe(): void {
+    this.worklet?.port.postMessage({ type: 'probe-latency' });
+  }
+
+  emitDiagnostics(): void {
+    if (!this.ctx) return;
+    const baseLatencyMs =
+      typeof this.ctx.baseLatency === 'number' ? this.ctx.baseLatency * 1000 : null;
+    const outputLatencyMs =
+      typeof this.ctx.outputLatency === 'number' ? this.ctx.outputLatency * 1000 : null;
+    const estimatedRoundTripMs =
+      baseLatencyMs !== null || outputLatencyMs !== null
+        ? (baseLatencyMs ?? 0) + (outputLatencyMs ?? 0) + (128 / this.ctx.sampleRate) * 1000
+        : null;
+
+    const track = this.micStream?.getAudioTracks()[0] ?? null;
+    const settings = track?.getSettings();
+
+    this.onDiagnostics?.({
+      sampleRate: this.ctx.sampleRate,
+      baseLatencyMs,
+      outputLatencyMs,
+      estimatedRoundTripMs,
+      micLabel: track?.label ?? null,
+      echoCancellation: settings?.echoCancellation ?? null,
+      noiseSuppression: settings?.noiseSuppression ?? null,
+      autoGainControl: settings?.autoGainControl ?? null,
+    });
+  }
+}

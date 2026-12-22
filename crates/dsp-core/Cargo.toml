@@ -1,0 +1,8 @@
+[package]
+name = "dsp-core"
+version = "0.1.0"
+edition = "2021"
+description = "Real-time safe Rust DSP engine for live trombone effects (WASM AudioWorklet + native CoreAudio)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
