@@ -5,9 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build:theme": "node scripts/build-theme.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "remote": "node ../scripts/phone-remote-server.mjs"
+  },
+  "dependencies": {
+    "@en-reve/elements": "file:./vendor/en-reve-elements-0.1.0.tgz",
+    "@en-reve/primitives": "file:./vendor/en-reve-primitives-0.1.0.tgz",
+    "@en-reve/styles": "file:./vendor/en-reve-styles-0.1.0.tgz",
+    "@en-reve/tokens": "file:./vendor/en-reve-tokens-0.1.0.tgz",
+    "lit": "^3.3.3",
+    "signal-polyfill": "^0.2.2",
+    "signal-utils": "^0.21.1"
   },
   "devDependencies": {
     "typescript": "^5.7.2",
