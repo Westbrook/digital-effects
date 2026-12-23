@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Trombone DSP">
+  <defs>
+    <radialGradient id="bg-glow" cx="56%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#132032" />
+      <stop offset="72%" stop-color="#0a0f17" />
+      <stop offset="100%" stop-color="#070a0f" />
+    </radialGradient>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffc355" />
+      <stop offset="55%" stop-color="#f5a623" />
+      <stop offset="100%" stop-color="#c97a0c" />
+    </linearGradient>
+    <linearGradient id="cyan-arc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7dd3fc" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed safe background for maskable icons and iOS home screen -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#bg-glow)" />
+
+  <!-- Artwork scaled inside the 80% safe zone -->
+  <g transform="translate(256 256) scale(0.74) translate(-256 -256)">
+    <circle cx="256" cy="256" r="190" fill="none" stroke="#1b283b" stroke-width="4" />
+    <path
+      d="M 104 150 A 184 184 0 0 1 360 104"
+      fill="none"
+      stroke="url(#cyan-arc)"
+      stroke-width="15"
+      stroke-linecap="round"
+      opacity="0.92"
+    />
+    <path
+      d="M 404 370 A 184 184 0 0 1 206 434"
+      fill="none"
+      stroke="url(#cyan-arc)"
+      stroke-width="11"
+      stroke-linecap="round"
+      opacity="0.55"
+    />
+
+    <g transform="translate(256 266) rotate(-18) translate(-256 -266)">
+      <path
+        d="M 278 242 L 122 242 A 28 28 0 0 0 122 298 L 316 298"
+        fill="none"
+        stroke="url(#brass)"
+        stroke-width="26"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <line x1="214" y1="246" x2="214" y2="294" stroke="url(#brass)" stroke-width="12" />
+      <path
+        d="M 250 242 L 320 242 C 350 242 368 214 382 184 L 382 326 C 368 296 350 268 320 268 L 250 268 Z"
+        fill="url(#brass)"
+      />
+      <rect x="374" y="182" width="14" height="146" rx="7" fill="#ffd479" />
+    </g>
+
+    <g fill="none" stroke-linecap="round">
+      <path d="M 390 176 A 56 56 0 0 1 414 246" stroke="#38bdf8" stroke-width="14" />
+      <path d="M 416 144 A 92 92 0 0 1 449 252" stroke="#34d399" stroke-width="11" opacity="0.92" />
+    </g>
+
+    <circle cx="112" cy="398" r="11" fill="#34d399" />
+    <rect x="134" y="391" width="44" height="14" rx="7" fill="#f5a623" opacity="0.9" />
+  </g>
+</svg>

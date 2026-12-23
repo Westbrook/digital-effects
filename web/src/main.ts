@@ -67,10 +67,10 @@ app.innerHTML = `
     <header class="topbar">
       <div class="brand">
         <h1>Trombone DSP</h1>
-        <p class="subtitle">Rust WASM Core &bull; 9-Slot ME-50 + Particle 1 Rig</p>
+        <p class="subtitle">Rust WASM Core &bull; ${activeRig.chainOrder.length}-Effect Signal Console</p>
       </div>
       <div class="topbar-actions">
-        <span id="status-pill" class="status-pill">Engine Stopped</span>
+        <span id="status-pill" class="status-pill" role="status" aria-live="polite">Engine Stopped</span>
         <button id="btn-start" class="primary small">Start Engine</button>
       </div>
     </header>
@@ -101,14 +101,14 @@ app.innerHTML = `
       <button id="btn-panic-mute" class="danger" disabled>Panic Mute</button>
     </div>
 
-    <nav class="nav-tabs">
-      <button id="tab-perform" class="tab-btn active">Perform</button>
-      <button id="tab-chain" class="tab-btn">Chain &amp; Edit</button>
-      <button id="tab-io" class="tab-btn">I/O &amp; Remote</button>
+    <nav class="nav-tabs" role="tablist" aria-label="Console views">
+      <button id="tab-perform" class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-perform">Perform</button>
+      <button id="tab-chain" class="tab-btn" role="tab" aria-selected="false" aria-controls="view-chain">Chain &amp; Edit</button>
+      <button id="tab-io" class="tab-btn" role="tab" aria-selected="false" aria-controls="view-io">I/O &amp; Remote</button>
     </nav>
 
     <!-- PERFORM MODE -->
-    <section id="view-perform" class="perform-layout">
+    <section id="view-perform" class="perform-layout" role="tabpanel" aria-labelledby="tab-perform">
       <div class="perform-left">
         <div class="card">
           <div class="card-header">
@@ -119,14 +119,14 @@ app.innerHTML = `
         </div>
 
         <div class="card">
-          <h2>Effects Dock (Active Minimized &amp; Bypassed)</h2>
+          <h2>Effects Dock</h2>
           <div id="bypass-dock" class="bypass-dock"></div>
         </div>
 
         <div class="card">
           <div class="card-header">
             <h2>Effects Rack</h2>
-            <button id="btn-show-all-rack" class="small">Show All 13</button>
+            <button id="btn-show-all-rack" class="small" aria-pressed="false">Show All ${activeRig.chainOrder.length}</button>
           </div>
           <div id="active-rack" class="active-rack"></div>
         </div>
@@ -135,7 +135,7 @@ app.innerHTML = `
       <div class="perform-right">
         <div class="card">
           <h2>Performance</h2>
-          <button id="btn-freeze-pad" class="freeze-hero">Freeze Buffer: OFF</button>
+          <button id="btn-freeze-pad" class="freeze-hero" aria-pressed="false">Freeze Buffer: OFF</button>
           <div class="xy-layout">
             <div
               id="xy-pad"
@@ -165,9 +165,9 @@ app.innerHTML = `
     </section>
 
     <!-- CHAIN & EDIT MODE -->
-    <section id="view-chain" class="hidden">
+    <section id="view-chain" class="hidden" role="tabpanel" aria-labelledby="tab-chain">
       <div class="card">
-        <h2>9-Slot Signal Chain (Tap to Edit, Arrows to Reorder)</h2>
+        <h2>Signal Chain (${activeRig.chainOrder.length} Slots)</h2>
         <div id="chain-strip" class="chain-strip"></div>
       </div>
 
@@ -181,7 +181,7 @@ app.innerHTML = `
     </section>
 
     <!-- I/O, LATENCY & PHONE REMOTE -->
-    <section id="view-io" class="hidden">
+    <section id="view-io" class="hidden" role="tabpanel" aria-labelledby="tab-io">
       <div class="card">
         <h2>Input Source</h2>
         <div class="action-row">
@@ -411,14 +411,17 @@ function renderFreezePad(): void {
   const btn = document.getElementById('btn-freeze-pad') as HTMLButtonElement;
   btn.textContent = activeRig.granular.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer: OFF';
   btn.classList.toggle('freeze-on', activeRig.granular.freeze);
+  btn.setAttribute('aria-pressed', String(activeRig.granular.freeze));
 }
 
 function renderActiveRack(): void {
   const dock = document.getElementById('bypass-dock')!;
   const rack = document.getElementById('active-rack')!;
   const showAllBtn = document.getElementById('btn-show-all-rack') as HTMLButtonElement;
-  showAllBtn.textContent = showAllInRack ? 'Active Only' : 'Show All 13';
+  const totalCount = activeRig.chainOrder.length;
+  showAllBtn.textContent = showAllInRack ? 'Active Only' : `Show All ${totalCount}`;
   showAllBtn.classList.toggle('active', showAllInRack);
+  showAllBtn.setAttribute('aria-pressed', String(showAllInRack));
 
   const bypassedIds = activeRig.chainOrder.filter((id) => isEffectBypassed(id));
   const activeIds = activeRig.chainOrder.filter((id) => !isEffectBypassed(id));
@@ -442,7 +445,7 @@ function renderActiveRack(): void {
 
   dock.innerHTML =
     dockPills.length === 0
-      ? `<span class="subtitle">${showAllInRack ? 'All 13 effects shown in rack below.' : 'All 13 effects expanded in rack below.'}</span>`
+      ? `<span class="subtitle">${showAllInRack ? `All ${totalCount} effects shown below.` : `All ${totalCount} effects expanded below.`}</span>`
       : dockPills.join('');
 
   dock.querySelectorAll<HTMLButtonElement>('[data-expand]').forEach((btn) => {
@@ -462,7 +465,7 @@ function renderActiveRack(): void {
 
   if (!showAllInRack && activeIds.length === 0) {
     rack.innerHTML =
-      '<div class="rack-empty">All effects bypassed. Tap any effect pill above or click "Show All 13" to view the full pedalboard.</div>';
+      `<div class="rack-empty">All effects bypassed. Enable any pill above or select "Show All ${totalCount}".</div>`;
     return;
   }
 
@@ -554,14 +557,14 @@ function renderChain(): void {
     .map((id, idx) => {
       const bypassed = isEffectBypassed(id);
       return `
-        <div class="chain-slot ${selectedEffect === id ? 'selected' : ''}" data-select="${id}">
+        <div class="chain-slot ${selectedEffect === id ? 'selected' : ''}" data-select="${id}" tabindex="0" role="button" aria-pressed="${selectedEffect === id}" aria-label="Edit slot ${idx + 1}: ${EFFECT_NAMES[id]}">
           <div class="chain-slot-top">
             <span>${idx + 1}. ${EFFECT_NAMES[id]}</span>
-            <button class="small ${!bypassed ? 'stomp-on' : ''}" data-slot-bypass="${id}">${!bypassed ? 'ON' : 'OFF'}</button>
+            <button class="small ${!bypassed ? 'stomp-on' : ''}" data-slot-bypass="${id}" aria-pressed="${!bypassed}" aria-label="${bypassed ? 'Enable' : 'Bypass'} ${EFFECT_NAMES[id]}">${!bypassed ? 'ON' : 'OFF'}</button>
           </div>
           <div class="chain-slot-actions">
-            <button class="small" data-move-left="${idx}" ${idx === 0 ? 'disabled' : ''}>◀</button>
-            <button class="small" data-move-right="${idx}" ${idx === maxIdx ? 'disabled' : ''}>▶</button>
+            <button class="small" data-move-left="${idx}" aria-label="Move ${EFFECT_NAMES[id]} earlier" ${idx === 0 ? 'disabled' : ''}>◀</button>
+            <button class="small" data-move-right="${idx}" aria-label="Move ${EFFECT_NAMES[id]} later" ${idx === maxIdx ? 'disabled' : ''}>▶</button>
           </div>
         </div>
       `;
@@ -569,11 +572,21 @@ function renderChain(): void {
     .join('');
 
   strip.querySelectorAll<HTMLDivElement>('[data-select]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+    const select = () => {
       selectedEffect = Number(el.dataset.select) as EffectIdNum;
       renderChain();
       renderEditor();
+    };
+    el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+      select();
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target !== el) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        select();
+      }
     });
   });
 
@@ -1122,9 +1135,15 @@ function switchTab(tab: 'perform' | 'chain' | 'io'): void {
   document.getElementById('view-perform')!.classList.toggle('hidden', tab !== 'perform');
   document.getElementById('view-chain')!.classList.toggle('hidden', tab !== 'chain');
   document.getElementById('view-io')!.classList.toggle('hidden', tab !== 'io');
-  document.getElementById('tab-perform')!.classList.toggle('active', tab === 'perform');
-  document.getElementById('tab-chain')!.classList.toggle('active', tab === 'chain');
-  document.getElementById('tab-io')!.classList.toggle('active', tab === 'io');
+  const tPerform = document.getElementById('tab-perform')!;
+  const tChain = document.getElementById('tab-chain')!;
+  const tIo = document.getElementById('tab-io')!;
+  tPerform.classList.toggle('active', tab === 'perform');
+  tChain.classList.toggle('active', tab === 'chain');
+  tIo.classList.toggle('active', tab === 'io');
+  tPerform.setAttribute('aria-selected', String(tab === 'perform'));
+  tChain.setAttribute('aria-selected', String(tab === 'chain'));
+  tIo.setAttribute('aria-selected', String(tab === 'io'));
 }
 
 document.getElementById('tab-perform')!.addEventListener('click', () => switchTab('perform'));
@@ -1397,3 +1416,11 @@ bindCondSlider('ctrl-gate', 'val-gate', 'gateThresholdDb', 'dB', 0);
 bindCondSlider('ctrl-out', 'val-out', 'outputGainDb', 'dB', 1);
 
 renderAll();
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Ignore registration failures (e.g., insecure HTTP LAN testing on iOS).
+    });
+  });
+}
