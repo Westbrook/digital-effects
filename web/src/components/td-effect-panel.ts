@@ -494,9 +494,10 @@ export class TdEffectPanel extends LitElement {
 
       case 5:
         return html`
+          <td-peq-graph mode="tone"></td-peq-graph>
           ${this.renderModeGroup('EQ voicing', EQ_VOICINGS, rig.toneEq.voicing, (i) => {
             rigStore.mutateRig('eqVoicing', (r) => { r.toneEq.voicing = i; }, i);
-          }, true)}
+          })}
           ${this.renderSliders([
             {
               label: 'Low (130 Hz)',
@@ -896,10 +897,10 @@ export class TdEffectPanel extends LitElement {
         const bIdx = this.state.snapshot.peqBand;
         const band = rig.parametricEq.bands[bIdx];
         return html`
-          <td-peq-graph></td-peq-graph>
+          <td-peq-graph mode="parametric"></td-peq-graph>
           ${this.renderModeGroup('EQ band', PEQ_BAND_LABELS, bIdx, (i) => {
             rigStore.peqSelectedBand.set(i);
-          }, true)}
+          })}
           ${this.renderSliders([
             {
               label: `${PEQ_BAND_LABELS[bIdx]} Freq`,

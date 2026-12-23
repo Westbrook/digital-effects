@@ -109,17 +109,22 @@ export const consoleStyles = css`
     color: var(--en-color-text-muted, #8b9bb4);
   }
 
-  en-toggle-group::part(options) {
+  en-toggle-group:not([joined])::part(options) {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
   }
 
+  en-toggle-group[joined]::part(option) {
+    padding: 3px 7px;
+  }
+
   en-toggle-group::part(option) {
     min-height: 28px;
     padding: 3px 8px;
-    font-size: 0.72rem;
+    font-size: 0.71rem;
     font-weight: 600;
+    white-space: nowrap;
   }
 
   en-button::part(control),
@@ -133,37 +138,29 @@ export const consoleStyles = css`
     --en-button-inline-padding: 9px;
   }
 
-  /* Quiet resting neutral buttons; clear full-fill active states */
+  /* Quiet resting neutral buttons; clear full-fill active states via En Reve override hooks */
   en-toggle-button.state-on {
     --en-button-background: #103227;
     --en-button-border-color: #2f8c6d;
     --en-button-color: #a7f3d0;
-    --en-button-rest-background: #103227;
-    --en-button-rest-color: #a7f3d0;
   }
 
   en-toggle-button.state-min {
     --en-button-background: #142c3e;
     --en-button-border-color: #2d6f96;
     --en-button-color: #bae6fd;
-    --en-button-rest-background: #142c3e;
-    --en-button-rest-color: #bae6fd;
   }
 
   en-toggle-button.state-off {
     --en-button-background: #0a0f17;
     --en-button-border-color: #1f2a3b;
     --en-button-color: #8b9bb4;
-    --en-button-rest-background: #0a0f17;
-    --en-button-rest-color: #8b9bb4;
   }
 
   en-toggle-button.state-freeze {
     --en-button-background: #142c3e;
     --en-button-border-color: #38bdf8;
     --en-button-color: #e0f2fe;
-    --en-button-rest-background: #142c3e;
-    --en-button-rest-color: #e0f2fe;
   }
 
   en-progress-bar {

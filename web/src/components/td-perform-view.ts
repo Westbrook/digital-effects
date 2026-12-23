@@ -48,11 +48,29 @@ export class TdPerformView extends LitElement {
         min-width: 0;
       }
 
+      .perf-sticky {
+        position: sticky;
+        top: 0;
+        max-height: 100dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+      }
+
       .perf-body {
         padding: 10px 12px;
         display: flex;
         flex-direction: column;
         gap: 10px;
+      }
+
+      @media (max-width: 1080px) {
+        .perf-sticky {
+          position: static;
+          max-height: none;
+          overflow: visible;
+        }
       }
 
       @media (max-width: 720px) {
@@ -308,23 +326,25 @@ export class TdPerformView extends LitElement {
 
       <!-- Docked Performance Rail -->
       <aside class="perf-rail" aria-label="Performance macros">
-        <div class="section-bar">
-          <h2 class="section-title">Performance</h2>
-          <en-badge size="small" variant=${s.freeze ? 'accent' : 'neutral'} class="mono">
-            ${s.freeze ? 'LOCKED' : 'LIVE'}
-          </en-badge>
-        </div>
-        <div class="perf-body">
-          <en-toggle-button
-            class="freeze-btn ${s.freeze ? 'state-freeze' : 'state-off'}"
-            variant="secondary"
-            .pressed=${s.freeze}
-            @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
-              if (e.target !== e.currentTarget) return;
-              if (e.detail.proposed !== s.freeze) rigStore.toggleFreeze();
-            }}
-          >${s.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer'}</en-toggle-button>
-          <td-xy-pad></td-xy-pad>
+        <div class="perf-sticky">
+          <div class="section-bar">
+            <h2 class="section-title">Performance</h2>
+            <en-badge size="small" variant=${s.freeze ? 'accent' : 'neutral'} class="mono">
+              ${s.freeze ? 'LOCKED' : 'LIVE'}
+            </en-badge>
+          </div>
+          <div class="perf-body">
+            <en-toggle-button
+              class="freeze-btn ${s.freeze ? 'state-freeze' : 'state-off'}"
+              variant="secondary"
+              .pressed=${s.freeze}
+              @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.detail.proposed !== s.freeze) rigStore.toggleFreeze();
+              }}
+            >${s.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer'}</en-toggle-button>
+            <td-xy-pad></td-xy-pad>
+          </div>
         </div>
       </aside>
     `;
