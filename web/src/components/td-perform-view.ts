@@ -4,6 +4,7 @@ import { customElement } from 'lit/decorators.js';
 import { EFFECT_SHORT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-effect-panel';
+import './td-piano-keys';
 import './td-xy-pad';
 
 /**
@@ -140,6 +141,27 @@ export class TdPerformView extends LitElement {
         color: #f0f9ff;
       }
 
+      .preset-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        width: 100%;
+      }
+
+      .preset-num {
+        font-family: var(--font-mono);
+        font-size: 0.56rem;
+        color: var(--en-color-text-muted, #8b9bb4);
+        opacity: 0.7;
+        flex-shrink: 0;
+      }
+
+      .preset-btn[aria-pressed='true'] .preset-num {
+        color: var(--en-color-focus, #38bdf8);
+        opacity: 1;
+      }
+
       .preset-tag {
         font-family: var(--font-mono);
         font-size: 0.56rem;
@@ -161,6 +183,14 @@ export class TdPerformView extends LitElement {
         font-weight: 600;
         line-height: 1.15;
         overflow-wrap: anywhere;
+      }
+
+      .bar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
       }
 
       /* Signal Dock: compact horizontal overview of all 13 effects */
@@ -195,15 +225,36 @@ export class TdPerformView extends LitElement {
         background: var(--en-color-canvas, #070a0f);
       }
 
+      .perf-top-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+      }
+
       .freeze-btn {
         display: block;
         width: 100%;
-        --en-control-min-size: 40px;
+        --en-control-min-size: 34px;
       }
 
       .freeze-btn::part(control) {
         width: 100%;
         justify-content: center;
+      }
+
+      .tempo-group {
+        flex-shrink: 0;
+      }
+
+      .tempo-group en-button {
+        --en-control-min-size: 34px;
+        --en-button-inline-padding: 7px;
+      }
+
+      .tempo-tap {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
       }
     `,
   ];
@@ -217,6 +268,11 @@ export class TdPerformView extends LitElement {
     rackIds: rigStore.rackEffectIds.get(),
     activeIds: rigStore.activeEffectIds.get(),
     freeze: rigStore.freezeLocked.get(),
+    dirty: rigStore.isRigDirty.get(),
+    canUndo: rigStore.canUndo.get(),
+    canRedo: rigStore.canRedo.get(),
+    abSlot: rigStore.abSlot.get(),
+    bpm: rigStore.tempoBpm.get(),
   }));
 
   override render() {
@@ -230,9 +286,55 @@ export class TdPerformView extends LitElement {
         <section class="band" aria-label="Preset bank">
           <div class="section-bar">
             <h2 class="section-title">Presets (${s.presets.length})</h2>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.saveActivePreset()}>
-              Save Active
-            </en-button>
+            <div class="bar-actions">
+              <en-button-group size="small" joined label="Edit history">
+                <en-button
+                  size="inherit"
+                  variant="secondary"
+                  icon-only
+                  ?disabled=${!s.canUndo}
+                  @click=${() => rigStore.undo()}
+                >
+                  <en-icon slot="prefix" name="undo"></en-icon>
+                  <span slot="label">Undo last edit</span>
+                </en-button>
+                <en-button
+                  size="inherit"
+                  variant="secondary"
+                  icon-only
+                  ?disabled=${!s.canRedo}
+                  @click=${() => rigStore.redo()}
+                >
+                  <en-icon slot="prefix" name="redo"></en-icon>
+                  <span slot="label">Redo edit</span>
+                </en-button>
+              </en-button-group>
+
+              <en-button-group size="small" joined label="Snapshot compare and save">
+                <en-toggle-button
+                  size="inherit"
+                  class=${s.abSlot === 'B' ? 'state-min' : 'state-off'}
+                  variant="secondary"
+                  aria-label=${`A/B snapshot compare, currently on ${s.abSlot}`}
+                  .pressed=${s.abSlot === 'B'}
+                  @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+                    if (e.target !== e.currentTarget) return;
+                    rigStore.toggleAbCompare();
+                  }}
+                >A/B · ${s.abSlot}</en-toggle-button>
+                <en-button
+                  size="inherit"
+                  variant="secondary"
+                  ?disabled=${!s.dirty}
+                  @click=${() => rigStore.revertPreset()}
+                >Revert</en-button>
+                <en-button
+                  size="inherit"
+                  variant=${s.dirty ? 'primary' : 'secondary'}
+                  @click=${() => rigStore.saveActivePreset()}
+                >${s.dirty ? 'Save *' : 'Save Active'}</en-button>
+              </en-button-group>
+            </div>
           </div>
           <div class="preset-strip">
             ${s.presets.map(
@@ -243,7 +345,10 @@ export class TdPerformView extends LitElement {
                   aria-pressed=${idx === s.activePresetIdx}
                   @click=${() => rigStore.selectPreset(idx)}
                 >
-                  <span class="preset-tag">${preset.tag}</span>
+                  <span class="preset-head">
+                    <span class="preset-tag">${preset.tag}</span>
+                    <span class="preset-num" aria-hidden="true">${idx + 1}</span>
+                  </span>
                   <span class="preset-name">${preset.name}</span>
                 </button>
               `
@@ -302,7 +407,7 @@ export class TdPerformView extends LitElement {
         <section class="band" aria-label="Active effects rack" style="flex:1;display:flex;flex-direction:column;">
           <div class="section-bar">
             <h2 class="section-title">Effects Rack</h2>
-            <span class="mono muted" style="font-size:0.68rem;">${s.rackIds.length} visible</span>
+            <span class="mono muted" style="font-size:0.68rem;">${s.rackIds.length} visible · dbl-click slider to reset</span>
           </div>
           <div class="rack-grid">
             ${s.rackIds.length === 0
@@ -334,16 +439,41 @@ export class TdPerformView extends LitElement {
             </en-badge>
           </div>
           <div class="perf-body">
-            <en-toggle-button
-              class="freeze-btn ${s.freeze ? 'state-freeze' : 'state-off'}"
-              variant="secondary"
-              .pressed=${s.freeze}
-              @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
-                if (e.target !== e.currentTarget) return;
-                if (e.detail.proposed !== s.freeze) rigStore.toggleFreeze();
-              }}
-            >${s.freeze ? 'FREEZE: LOCKED' : 'Freeze Buffer'}</en-toggle-button>
+            <div class="perf-top-row">
+              <en-toggle-button
+                class="freeze-btn ${s.freeze ? 'state-freeze' : 'state-off'}"
+                size="small"
+                variant="secondary"
+                .pressed=${s.freeze}
+                @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.detail.proposed !== s.freeze) rigStore.toggleFreeze();
+                }}
+              >${s.freeze ? 'FREEZE ON' : 'Freeze'}</en-toggle-button>
+              <en-button-group class="tempo-group" size="small" joined label="Master tempo">
+                <en-button
+                  size="inherit"
+                  variant="secondary"
+                  aria-label="Decrease tempo by 5 BPM"
+                  @click=${() => rigStore.setTempoBpm(s.bpm - 5)}
+                >−</en-button>
+                <en-button
+                  class="tempo-tap"
+                  size="inherit"
+                  variant="secondary"
+                  aria-label=${`Tap master tempo, currently ${s.bpm} BPM`}
+                  @click=${() => rigStore.tapMasterTempo()}
+                >${s.bpm} BPM</en-button>
+                <en-button
+                  size="inherit"
+                  variant="secondary"
+                  aria-label="Increase tempo by 5 BPM"
+                  @click=${() => rigStore.setTempoBpm(s.bpm + 5)}
+                >+</en-button>
+              </en-button-group>
+            </div>
             <td-xy-pad></td-xy-pad>
+            <td-piano-keys></td-piano-keys>
           </div>
         </div>
       </aside>

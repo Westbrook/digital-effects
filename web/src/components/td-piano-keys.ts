@@ -1,0 +1,605 @@
+import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
+import { LitElement, css, html } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
+import { rigStore } from '../state/rig-store';
+import { consoleStyles } from './shared-styles';
+
+interface PianoKeyDef {
+  midi: number;
+  note: string;
+  label: string;
+  isBlack: boolean;
+  /** Index of the white key immediately beneath (0-based within the 2 octaves) */
+  whiteIndex: number;
+}
+
+const WHITE_SEMITONES = [0, 2, 4, 5, 7, 9, 11] as const;
+const WHITE_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
+const BLACK_AFTER_WHITE: Record<number, { semi: number; name: string }> = {
+  0: { semi: 1, name: 'C#' },
+  1: { semi: 3, name: 'D#' },
+  3: { semi: 6, name: 'F#' },
+  4: { semi: 8, name: 'G#' },
+  5: { semi: 10, name: 'A#' },
+};
+
+const OCTAVE_COUNT = 2;
+const WHITE_KEY_WIDTH = 30;
+const BLACK_KEY_WIDTH = 19;
+const KEYBOARD_WIDTH = WHITE_KEY_WIDTH * WHITE_SEMITONES.length * OCTAVE_COUNT; // 420px
+
+/** Home-row QWERTY mapping relative to baseOctave (one octave + C above). */
+const QWERTY_OFFSETS: Record<string, number> = {
+  a: 0,
+  w: 1,
+  s: 2,
+  e: 3,
+  d: 4,
+  f: 5,
+  t: 6,
+  g: 7,
+  y: 8,
+  h: 9,
+  u: 10,
+  j: 11,
+  k: 12,
+};
+
+function buildKeys(baseOctave: number): PianoKeyDef[] {
+  const keys: PianoKeyDef[] = [];
+  let whiteIdx = 0;
+
+  for (let oct = 0; oct < OCTAVE_COUNT; oct++) {
+    const octave = baseOctave + oct;
+    const octaveStartMidi = (octave + 1) * 12;
+
+    for (let i = 0; i < WHITE_SEMITONES.length; i++) {
+      const semi = WHITE_SEMITONES[i];
+      const name = WHITE_NAMES[i];
+      const midi = octaveStartMidi + semi;
+      keys.push({
+        midi,
+        note: `${name}${octave}`,
+        label: name === 'C' ? `C${octave}` : '',
+        isBlack: false,
+        whiteIndex: whiteIdx,
+      });
+
+      const black = BLACK_AFTER_WHITE[i];
+      if (black) {
+        keys.push({
+          midi: octaveStartMidi + black.semi,
+          note: `${black.name}${octave}`,
+          label: '',
+          isBlack: true,
+          whiteIndex: whiteIdx,
+        });
+      }
+
+      whiteIdx++;
+    }
+  }
+
+  return keys;
+}
+
+/**
+ * Compact 2-octave playable keyboard docked in the Performance rail.
+ * Feeds a polyphonic brass-flavored synth directly into the WASM DSP chain
+ * without requiring a microphone or uploaded audio file.
+ */
+@customElement('td-piano-keys')
+export class TdPianoKeys extends LitElement {
+  static override styles = [
+    consoleStyles,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 10px;
+        border-top: 1px solid var(--en-color-line, #1f2a3b);
+        min-width: 0;
+      }
+
+      .keys-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .keys-meta {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .keys-title {
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--en-color-text-muted, #8b9bb4);
+        margin: 0;
+      }
+
+      .keys-range {
+        font-family: var(--font-mono);
+        font-size: 0.64rem;
+        font-variant-numeric: tabular-nums;
+        color: var(--en-color-text, #edf2f7);
+        white-space: nowrap;
+      }
+
+      .keys-controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .hold-btn {
+        --en-control-min-size: 24px;
+        --en-button-inline-padding: 7px;
+      }
+
+      .oct-group {
+        flex-shrink: 0;
+      }
+
+      .oct-group en-button {
+        --en-control-min-size: 24px;
+        --en-button-inline-padding: 7px;
+      }
+
+      .keys-scroll {
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scrollbar-width: thin;
+        scrollbar-color: var(--en-color-boundary, #31415a) transparent;
+        border: 1px solid var(--en-color-line, #1f2a3b);
+        border-radius: var(--en-radius-control, 5px);
+        background: var(--surface-well, #05080c);
+      }
+
+      .keys-bed {
+        position: relative;
+        width: ${KEYBOARD_WIDTH}px;
+        height: 86px;
+        display: flex;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .key {
+        appearance: none;
+        margin: 0;
+        padding: 0;
+        font-family: var(--font-mono);
+        cursor: pointer;
+        touch-action: pan-x;
+        transition: background-color 60ms ease, color 60ms ease;
+      }
+
+      .key:focus-visible {
+        outline: 2px solid var(--en-color-focus, #38bdf8);
+        outline-offset: -2px;
+        z-index: 4;
+      }
+
+      .key-white {
+        position: relative;
+        flex: 0 0 ${WHITE_KEY_WIDTH}px;
+        height: 100%;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        padding-bottom: 5px;
+        background: #c8d2de;
+        color: #16202e;
+        border: 0;
+        border-right: 1px solid #1f2a3b;
+        font-size: 0.58rem;
+        font-weight: 700;
+        z-index: 1;
+      }
+
+      .key-white.is-last {
+        border-right: 0;
+      }
+
+      @media (hover: hover) {
+        .key-white:hover:not([aria-pressed='true']) {
+          background: #dbe4ef;
+        }
+      }
+
+      .key-white[aria-pressed='true'] {
+        background: var(--en-color-action, #f5a623);
+        color: #070a0f;
+      }
+
+      .key-black {
+        position: absolute;
+        top: 0;
+        width: ${BLACK_KEY_WIDTH}px;
+        height: 52px;
+        background: #0b1119;
+        color: #8b9bb4;
+        border: 1px solid #263449;
+        border-top: 0;
+        border-radius: 0 0 3px 3px;
+        z-index: 2;
+      }
+
+      @media (hover: hover) {
+        .key-black:hover:not([aria-pressed='true']) {
+          background: #172233;
+        }
+      }
+
+      .key-black[aria-pressed='true'] {
+        background: var(--en-color-focus, #38bdf8);
+        border-color: #7dd3fc;
+        color: #070a0f;
+      }
+
+      .keys-hint {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 0.65rem;
+        color: var(--en-color-warning-text, #fbbf24);
+        line-height: 1.25;
+      }
+
+      .keys-hint-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .keys-hint-quiet {
+        font-size: 0.62rem;
+        color: var(--en-color-text-muted, #8b9bb4);
+        line-height: 1.25;
+      }
+
+      .io-link {
+        appearance: none;
+        background: none;
+        border: 0;
+        padding: 2px 4px;
+        border-radius: 3px;
+        color: var(--en-color-link, #7dd3fc);
+        font-family: inherit;
+        font-size: 0.65rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .io-link.is-action {
+        color: var(--en-color-action-text, #f5b947);
+      }
+
+      .io-link:focus-visible {
+        outline: 2px solid var(--en-color-focus, #38bdf8);
+        outline-offset: 1px;
+      }
+    `,
+  ];
+
+  @state() private baseOctave = 3;
+  @state() private holdMode = false;
+  @state() private pressedMidis: ReadonlySet<number> = new Set();
+
+  private readonly pointerNotes = new Map<number, number>();
+  private readonly qwertyNotes = new Map<string, number>();
+  private readonly latchedMidis = new Set<number>();
+
+  private readonly condState = new SignalController(this, () => ({
+    outputGainDb: rigStore.conditioning.get().outputGainDb,
+    panicMute: rigStore.isPanicMute.get(),
+  }));
+
+  private readonly handleWindowBlur = (): void => {
+    if (!this.holdMode) this.releaseAll();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.hidden) this.releaseAll();
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.releaseAll();
+    super.disconnectedCallback();
+  }
+
+  private pressMidi(midi: number): void {
+    if (this.pressedMidis.has(midi)) return;
+    const next = new Set(this.pressedMidis);
+    next.add(midi);
+    this.pressedMidis = next;
+    rigStore.noteOn(midi);
+  }
+
+  private releaseMidi(midi: number): void {
+    if (!this.pressedMidis.has(midi)) return;
+    if (this.latchedMidis.has(midi)) return;
+    for (const m of this.pointerNotes.values()) {
+      if (m === midi) return;
+    }
+    for (const m of this.qwertyNotes.values()) {
+      if (m === midi) return;
+    }
+    const next = new Set(this.pressedMidis);
+    next.delete(midi);
+    this.pressedMidis = next;
+    rigStore.noteOff(midi);
+  }
+
+  private releaseAll(): void {
+    if (
+      this.pointerNotes.size === 0 &&
+      this.qwertyNotes.size === 0 &&
+      this.latchedMidis.size === 0 &&
+      this.pressedMidis.size === 0
+    ) {
+      return;
+    }
+    this.pointerNotes.clear();
+    this.qwertyNotes.clear();
+    this.latchedMidis.clear();
+    this.pressedMidis = new Set();
+    rigStore.allNotesOff();
+  }
+
+  private setHoldMode(next: boolean): void {
+    this.holdMode = next;
+    if (!next) {
+      this.latchedMidis.clear();
+      this.releaseAll();
+    }
+  }
+
+  private toggleLatchedMidi(midi: number): void {
+    if (this.latchedMidis.has(midi)) {
+      this.latchedMidis.delete(midi);
+      this.releaseMidi(midi);
+    } else {
+      this.latchedMidis.add(midi);
+      this.pressMidi(midi);
+    }
+  }
+
+  private shiftOctave(delta: -1 | 1): void {
+    const next = Math.max(1, Math.min(5, this.baseOctave + delta));
+    if (next === this.baseOctave) return;
+    this.releaseAll();
+    this.baseOctave = next;
+  }
+
+  private onPointerDown(midi: number, e: PointerEvent): void {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (this.holdMode) {
+      this.toggleLatchedMidi(midi);
+      return;
+    }
+    this.pointerNotes.set(e.pointerId, midi);
+    this.pressMidi(midi);
+  }
+
+  private onPointerEnter(midi: number, e: PointerEvent): void {
+    if (this.holdMode || e.pointerType !== 'mouse' || (e.buttons & 1) === 0) return;
+    const prev = this.pointerNotes.get(e.pointerId);
+    if (prev === midi) return;
+    this.pointerNotes.set(e.pointerId, midi);
+    if (prev !== undefined) this.releaseMidi(prev);
+    this.pressMidi(midi);
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    const midi = this.pointerNotes.get(e.pointerId);
+    if (midi === undefined) return;
+    this.pointerNotes.delete(e.pointerId);
+    this.releaseMidi(midi);
+  }
+
+  private onBedKeyDown(e: KeyboardEvent): void {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    const key = e.key.toLowerCase();
+    const target = e.target as HTMLElement | null;
+
+    if (key === ' ' || key === 'enter') {
+      const midiAttr = target?.dataset?.midi;
+      if (midiAttr !== undefined) {
+        e.preventDefault();
+        const midi = Number(midiAttr);
+        if (this.holdMode) {
+          this.toggleLatchedMidi(midi);
+        } else {
+          this.qwertyNotes.set(`__btn_${midi}`, midi);
+          this.pressMidi(midi);
+        }
+      }
+      return;
+    }
+
+    const offset = QWERTY_OFFSETS[key];
+    if (offset !== undefined) {
+      e.preventDefault();
+      const midi = (this.baseOctave + 1) * 12 + offset;
+      if (this.holdMode) {
+        this.toggleLatchedMidi(midi);
+      } else {
+        this.qwertyNotes.set(key, midi);
+        this.pressMidi(midi);
+      }
+    }
+  }
+
+  private onBedKeyUp(e: KeyboardEvent): void {
+    const key = e.key.toLowerCase();
+    const target = e.target as HTMLElement | null;
+
+    if (key === ' ' || key === 'enter') {
+      const midiAttr = target?.dataset?.midi;
+      if (midiAttr !== undefined) {
+        const midi = Number(midiAttr);
+        this.qwertyNotes.delete(`__btn_${midi}`);
+        this.releaseMidi(midi);
+      }
+      return;
+    }
+
+    const midi = this.qwertyNotes.get(key);
+    if (midi !== undefined) {
+      this.qwertyNotes.delete(key);
+      this.releaseMidi(midi);
+    }
+  }
+
+  override render() {
+    const keys = buildKeys(this.baseOctave);
+    const whiteKeys = keys.filter((k) => !k.isBlack);
+    const blackKeys = keys.filter((k) => k.isBlack);
+    const { outputGainDb, panicMute } = this.condState.snapshot;
+    const monitorMuted = outputGainDb <= -50 || panicMute;
+    const topOctave = this.baseOctave + OCTAVE_COUNT - 1;
+
+    return html`
+      <div class="keys-head">
+        <div class="keys-meta">
+          <h3 class="keys-title">Keys</h3>
+          <span class="keys-range">C${this.baseOctave}–B${topOctave}</span>
+        </div>
+        <div class="keys-controls">
+          <en-toggle-button
+            class="hold-btn ${this.holdMode ? 'state-freeze' : 'state-off'}"
+            size="small"
+            variant="secondary"
+            aria-label="Hold drone notes hands-free"
+            .pressed=${this.holdMode}
+            @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+              if (e.target !== e.currentTarget) return;
+              this.setHoldMode(e.detail.proposed);
+            }}
+          >Hold</en-toggle-button>
+          <en-button-group class="oct-group" size="small" joined label="Keyboard octave">
+            <en-button
+              size="inherit"
+              variant="secondary"
+              aria-label="Octave down"
+              ?disabled=${this.baseOctave <= 1}
+              @click=${() => this.shiftOctave(-1)}
+            >−</en-button>
+            <en-button
+              size="inherit"
+              variant="secondary"
+              aria-label="Octave up"
+              ?disabled=${this.baseOctave >= 5}
+              @click=${() => this.shiftOctave(1)}
+            >+</en-button>
+          </en-button-group>
+        </div>
+      </div>
+
+      <div class="keys-scroll" aria-label="Scrollable two-octave keyboard">
+        <div
+          class="keys-bed"
+          role="group"
+          aria-label="Synth input keyboard"
+          @keydown=${this.onBedKeyDown}
+          @keyup=${this.onBedKeyUp}
+        >
+          ${whiteKeys.map(
+            (k, idx) => html`
+              <button
+                type="button"
+                class=${idx === whiteKeys.length - 1 ? 'key key-white is-last' : 'key key-white'}
+                data-midi=${k.midi}
+                aria-label=${k.note}
+                aria-pressed=${this.pressedMidis.has(k.midi)}
+                @pointerdown=${(e: PointerEvent) => this.onPointerDown(k.midi, e)}
+                @pointerenter=${(e: PointerEvent) => this.onPointerEnter(k.midi, e)}
+                @pointerup=${this.onPointerUp}
+                @pointerleave=${this.onPointerUp}
+                @pointercancel=${this.onPointerUp}
+                @blur=${() => {
+                  this.qwertyNotes.delete(`__btn_${k.midi}`);
+                  this.releaseMidi(k.midi);
+                }}
+              >${k.label}</button>
+            `
+          )}
+          ${blackKeys.map((k) => {
+            const leftPx = (k.whiteIndex + 1) * WHITE_KEY_WIDTH - BLACK_KEY_WIDTH / 2;
+            return html`
+              <button
+                type="button"
+                class="key key-black"
+                style=${`left:${leftPx}px`}
+                data-midi=${k.midi}
+                aria-label=${k.note}
+                aria-pressed=${this.pressedMidis.has(k.midi)}
+                @pointerdown=${(e: PointerEvent) => this.onPointerDown(k.midi, e)}
+                @pointerenter=${(e: PointerEvent) => this.onPointerEnter(k.midi, e)}
+                @pointerup=${this.onPointerUp}
+                @pointerleave=${this.onPointerUp}
+                @pointercancel=${this.onPointerUp}
+                @blur=${() => {
+                  this.qwertyNotes.delete(`__btn_${k.midi}`);
+                  this.releaseMidi(k.midi);
+                }}
+              ></button>
+            `;
+          })}
+        </div>
+      </div>
+
+      ${monitorMuted
+        ? html`
+            <div class="keys-hint">
+              <span>${panicMute ? 'Panic muted' : `Muted (${outputGainDb.toFixed(0)} dB)`}</span>
+              <span class="keys-hint-actions">
+                <button
+                  type="button"
+                  class="io-link is-action"
+                  @click=${() => rigStore.unmuteMonitorSafe(-12)}
+                >Unmute -12 dB</button>
+                <button
+                  type="button"
+                  class="io-link"
+                  @click=${() => rigStore.activeTab.set('io')}
+                >I/O</button>
+              </span>
+            </div>
+          `
+        : html`<div class="keys-hint-quiet">${this.holdMode ? 'Hold active — tap keys to latch drone/chords' : `Scroll for 2nd oct · Hold latches drone · A–K plays`}</div>`}
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'td-piano-keys': TdPianoKeys;
+  }
+}

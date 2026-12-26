@@ -14,7 +14,18 @@ import {
   loadPresets,
   savePresets,
 } from '../audio/presets';
+import {
+  EFFECT_AUTO_MACROS,
+  EffectRecipe,
+  NoteSubdivision,
+  resetSingleEffectOnRig,
+  subdivisionToHz,
+  subdivisionToMs,
+} from '../audio/effect-recipes';
 import { PhoneRemoteBridge, RemoteCommand } from '../audio/remote-bridge';
+
+export type TempoTarget = 'delay' | 'tape' | 'mod' | 'h9';
+export type TempoSyncMap = Record<TempoTarget, NoteSubdivision | null>;
 
 export const EFFECT_NAMES: Record<EffectIdNum, string> = {
   0: 'Pitch / Octave',
@@ -198,7 +209,26 @@ export class RigStore {
   readonly selectedEffect = new Signal.State<EffectIdNum>(3);
   readonly peqSelectedBand = new Signal.State<number>(0);
   readonly safetyAlertOpen = new Signal.State<boolean>(true);
+  readonly paletteOpen = new Signal.State<boolean>(false);
   readonly toasts = new Signal.State<readonly ToastItem[]>([]);
+
+  // Master tempo & musical sync state
+  readonly tempoBpm = new Signal.State<number>(120);
+  readonly tempoSync = new Signal.State<TempoSyncMap>({
+    delay: null,
+    tape: null,
+    mod: null,
+    h9: null,
+  });
+
+  // A/B compare & undo/redo state
+  readonly abSlot = new Signal.State<'A' | 'B'>('A');
+  private _abAltRig: RigPreset;
+  private readonly undoStack: RigPreset[] = [];
+  private readonly redoStack: RigPreset[] = [];
+  private readonly historyRev = new Signal.State<number>(0);
+  private lastHistoryKey: string | null = null;
+  private lastHistoryTime = 0;
 
   // Engine & transport state
   readonly engineRunning = new Signal.State<boolean>(false);
@@ -255,11 +285,31 @@ export class RigStore {
     return this._activeRig.granular.freeze;
   });
 
+  readonly isRigDirty = new Signal.Computed<boolean>(() => {
+    this.rigRev.get();
+    const saved = this.presets.get()[this.activePresetIdx.get()];
+    if (!saved) return false;
+    return JSON.stringify(this._activeRig) !== JSON.stringify(saved);
+  });
+
+  readonly canUndo = new Signal.Computed<boolean>(() => {
+    this.historyRev.get();
+    return this.undoStack.length > 0;
+  });
+
+  readonly canRedo = new Signal.Computed<boolean>(() => {
+    this.historyRev.get();
+    return this.redoStack.length > 0;
+  });
+
   private lastTapTime = 0;
+  private readonly tapIntervals: number[] = [];
   private nextToastId = 1;
+  private readonly heldMidis = new Set<number>();
 
   constructor() {
     this._activeRig = structuredClone(this.presets.get()[0]);
+    this._abAltRig = structuredClone(this._activeRig);
 
     this.engine.onStatus = (msg) => {
       this.engineStatus.set(msg);
@@ -341,6 +391,7 @@ export class RigStore {
 
   async toggleEngine(): Promise<void> {
     if (this.engineRunning.get()) {
+      this.heldMidis.clear();
       await this.engine.stop();
       this.engineRunning.set(false);
       this.isBypassAll.set(false);
@@ -364,6 +415,57 @@ export class RigStore {
       this.engineStatus.set(`Error: ${msg}`);
       this.notify(`Engine error: ${msg}`, 'danger');
     }
+  }
+
+  private async ensureEngineForKeys(): Promise<boolean> {
+    if (this.engineRunning.get()) return true;
+    try {
+      const mode = await this.engine.start(false, 'keys');
+      if (!this.engineRunning.get()) {
+        this.engineRunning.set(true);
+        this.inputSource.set(mode);
+        this.syncAllParamsToEngine();
+        if (this.conditioning.get().outputGainDb <= -50) {
+          this.notify('Keys active — raise Output Monitor Level in I/O to hear audio', 'info');
+        }
+      }
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.engineStatus.set(`Error: ${msg}`);
+      this.notify(`Engine error: ${msg}`, 'danger');
+      return false;
+    }
+  }
+
+  noteOn(midi: number): void {
+    this.heldMidis.add(midi);
+    if (this.engineRunning.get()) {
+      this.engine.noteOn(midi);
+      return;
+    }
+    void this.ensureEngineForKeys().then((ok) => {
+      if (!ok) return;
+      this.engine.noteOn(midi);
+      // If user already released before WASM booted, play a brief audition blip.
+      if (!this.heldMidis.has(midi)) {
+        window.setTimeout(() => {
+          if (!this.heldMidis.has(midi)) {
+            this.engine.noteOff(midi);
+          }
+        }, 300);
+      }
+    });
+  }
+
+  noteOff(midi: number): void {
+    this.heldMidis.delete(midi);
+    this.engine.noteOff(midi);
+  }
+
+  allNotesOff(): void {
+    this.heldMidis.clear();
+    this.engine.allNotesOff();
   }
 
   private syncAllParamsToEngine(): void {
@@ -420,6 +522,93 @@ export class RigStore {
   setConditioning<K extends keyof ConditioningState>(key: K, value: ConditioningState[K]): void {
     this.conditioning.set({ ...this.conditioning.get(), [key]: value });
     this.engine.setParam(key, value);
+    if (key === 'outputGainDb' && typeof value === 'number' && value > -50) {
+      this.safetyAlertOpen.set(false);
+    }
+  }
+
+  unmuteMonitorSafe(db = -12): void {
+    if (this.isPanicMute.get()) {
+      this.isPanicMute.set(false);
+      this.engine.setParam('panicMute', false);
+    }
+    this.setConditioning('outputGainDb', db);
+    this.safetyAlertOpen.set(false);
+    this.pushRemoteState();
+    this.notify(`Output monitor live at ${db.toFixed(0)} dB`, 'success');
+  }
+
+  applyConditioningPreset(name: string, patch: Partial<ConditioningState>): void {
+    const next: ConditioningState = { ...this.conditioning.get(), ...patch };
+    this.conditioning.set(next);
+    this.engine.setParam('inputTrimDb', next.inputTrimDb);
+    this.engine.setParam('hpfHz', next.hpfHz);
+    this.engine.setParam('gateThresholdDb', next.gateThresholdDb);
+    this.engine.setParam('gateEnabled', next.gateEnabled);
+    this.engine.setParam('outputGainDb', next.outputGainDb);
+    if (next.outputGainDb > -50) {
+      this.safetyAlertOpen.set(false);
+    }
+    this.notify(`Applied ${name} input conditioning`, 'info');
+  }
+
+  private recordHistory(coalesceKey?: string): void {
+    const now = performance.now();
+    if (coalesceKey && this.lastHistoryKey === coalesceKey && now - this.lastHistoryTime < 450) {
+      this.lastHistoryTime = now;
+      return;
+    }
+    this.undoStack.push(structuredClone(this._activeRig));
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.lastHistoryKey = coalesceKey ?? null;
+    this.lastHistoryTime = now;
+    this.historyRev.set(this.historyRev.get() + 1);
+  }
+
+  undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev) return;
+    this.redoStack.push(structuredClone(this._activeRig));
+    this._activeRig = prev;
+    this.lastHistoryKey = null;
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.historyRev.set(this.historyRev.get() + 1);
+    this.pushRemoteState();
+    this.notify('Undid last change', 'info');
+  }
+
+  redo(): void {
+    const next = this.redoStack.pop();
+    if (!next) return;
+    this.undoStack.push(structuredClone(this._activeRig));
+    this._activeRig = next;
+    this.lastHistoryKey = null;
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.historyRev.set(this.historyRev.get() + 1);
+    this.pushRemoteState();
+    this.notify('Redid change', 'info');
+  }
+
+  toggleAbCompare(): void {
+    const swapped = this._abAltRig;
+    this._abAltRig = structuredClone(this._activeRig);
+    this._activeRig = structuredClone(swapped);
+    const nextSlot = this.abSlot.get() === 'A' ? 'B' : 'A';
+    this.abSlot.set(nextSlot);
+    this.lastHistoryKey = null;
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.pushRemoteState();
+    this.notify(`Switched to Snapshot ${nextSlot}`, 'info');
+  }
+
+  copyToOtherAbSlot(): void {
+    this._abAltRig = structuredClone(this._activeRig);
+    const other = this.abSlot.get() === 'A' ? 'B' : 'A';
+    this.notify(`Copied current rig to Snapshot ${other}`, 'info');
   }
 
   triggerLoopbackProbe(): void {
@@ -434,11 +623,27 @@ export class RigStore {
   selectPreset(idx: number): void {
     const list = this.presets.get();
     if (idx < 0 || idx >= list.length) return;
+    this.recordHistory();
     this.activePresetIdx.set(idx);
     this._activeRig = structuredClone(list[idx]);
+    this._abAltRig = structuredClone(list[idx]);
+    this.abSlot.set('A');
+    this.tempoSync.set({ delay: null, tape: null, mod: null, h9: null });
     this.engine.applyPreset(this._activeRig);
     this.bumpRig();
     this.pushRemoteState();
+  }
+
+  revertPreset(): void {
+    const saved = this.presets.get()[this.activePresetIdx.get()];
+    if (!saved) return;
+    this.recordHistory();
+    this._activeRig = structuredClone(saved);
+    this.tempoSync.set({ delay: null, tape: null, mod: null, h9: null });
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.pushRemoteState();
+    this.notify(`Reverted "${saved.name}"`, 'info');
   }
 
   saveActivePreset(): void {
@@ -447,10 +652,13 @@ export class RigStore {
     next[idx] = structuredClone(this._activeRig);
     this.presets.set(next);
     savePresets(next);
+    this._abAltRig = structuredClone(this._activeRig);
+    this.bumpRig();
     this.notify(`Saved to "${next[idx].name}"`, 'success');
   }
 
   toggleEffectBypass(id: EffectIdNum): void {
+    this.recordHistory();
     const next = !getRigEffectBypass(this._activeRig, id);
     setRigEffectBypass(this._activeRig, id, next);
     this.engine.setEffectBypass(id, next);
@@ -484,6 +692,31 @@ export class RigStore {
     this.notify(`Cleared ${EFFECT_SHORT_NAMES[id]} buffer`, 'info');
   }
 
+  resetEffect(id: EffectIdNum): void {
+    this.recordHistory();
+    resetSingleEffectOnRig(this._activeRig, id);
+    if (id === 8) this.clearTempoSync('delay');
+    else if (id === 9) this.clearTempoSync('tape');
+    else if (id === 7) this.clearTempoSync('mod');
+    else if (id === 10) this.clearTempoSync('h9');
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.pushRemoteState();
+    this.notify(`Reset ${EFFECT_SHORT_NAMES[id]}`, 'info');
+  }
+
+  applyEffectRecipe(id: EffectIdNum, recipe: EffectRecipe): void {
+    this.recordHistory();
+    recipe.apply(this._activeRig);
+    if (id === 8) this.clearTempoSync('delay');
+    else if (id === 9) this.clearTempoSync('tape');
+    else if (id === 7) this.clearTempoSync('mod');
+    else if (id === 10) this.clearTempoSync('h9');
+    this.engine.applyPreset(this._activeRig);
+    this.bumpRig();
+    this.pushRemoteState();
+  }
+
   toggleFreeze(): void {
     const next = !this._activeRig.granular.freeze;
     this._activeRig.granular.freeze = next;
@@ -494,17 +727,46 @@ export class RigStore {
 
   moveChainSlot(idx: number, delta: -1 | 1): void {
     const target = idx + delta;
+    if (target < 0 || target >= this._activeRig.chainOrder.length) return;
+    this.moveChainSlotTo(idx, target);
+  }
+
+  moveChainSlotTo(fromIdx: number, toIdx: number): void {
     const order = [...this._activeRig.chainOrder] as ChainOrder13;
-    if (target < 0 || target >= order.length) return;
-    [order[idx], order[target]] = [order[target], order[idx]];
-    this._activeRig.chainOrder = order;
-    this.engine.setChainOrder(order);
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= order.length ||
+      toIdx >= order.length
+    ) {
+      return;
+    }
+    this.recordHistory();
+    const [moved] = order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, moved);
+    this._activeRig.chainOrder = order as ChainOrder13;
+    this.engine.setChainOrder(this._activeRig.chainOrder);
     this.bumpRig();
     this.pushRemoteState();
   }
 
+  applyChainTemplate(order: ChainOrder13, label: string): void {
+    this.recordHistory();
+    this._activeRig.chainOrder = [...order] as ChainOrder13;
+    this.engine.setChainOrder(this._activeRig.chainOrder);
+    this.bumpRig();
+    this.pushRemoteState();
+    this.notify(`Chain set to ${label}`, 'info');
+  }
+
   mutateRig(wireParam: string | null, mutate: (rig: RigPreset) => void, wireValue?: number | boolean): void {
+    this.recordHistory(wireParam ?? 'rig-multi');
     mutate(this._activeRig);
+    if (wireParam === 'delayTimeMs') this.clearTempoSync('delay');
+    else if (wireParam === 'tapeTimeMs') this.clearTempoSync('tape');
+    else if (wireParam === 'modRateHz') this.clearTempoSync('mod');
+    else if (wireParam === 'h9Size') this.clearTempoSync('h9');
     if (wireParam && wireValue !== undefined) {
       this.engine.setParam(wireParam, wireValue);
     }
@@ -512,6 +774,7 @@ export class RigStore {
   }
 
   applyXyNormalized(normX: number, normY: number): void {
+    this.recordHistory('xy-pad');
     const nx = Math.max(0, Math.min(1, normX));
     const ny = Math.max(0, Math.min(1, normY));
     const tx = MACRO_TARGETS.find((t) => t.param === this._activeRig.macroX)!;
@@ -526,20 +789,119 @@ export class RigStore {
   }
 
   setMacroAxis(axis: 'x' | 'y', param: MacroTarget['param']): void {
+    this.recordHistory();
     if (axis === 'x') this._activeRig.macroX = param;
     else this._activeRig.macroY = param;
     this.bumpRig();
   }
 
-  tapDelayTempo(): void {
-    const now = performance.now();
-    if (this.lastTapTime > 0 && now - this.lastTapTime < 1600) {
-      const ms = Math.max(40, Math.min(1500, Math.round(now - this.lastTapTime)));
+  autoMapXyToActiveEffect(): void {
+    const active = this.activeEffectIds.get();
+    // Prefer expressive time/mod/pitch/drive effects over static comp/EQ
+    const priority: EffectIdNum[] = [3, 10, 9, 8, 2, 1, 7, 6, 0, 11];
+    const picked = priority.find((id) => active.includes(id));
+    const pair = picked !== undefined ? EFFECT_AUTO_MACROS[picked] : undefined;
+    if (!pair) {
+      this.notify('Enable an expressive effect to auto-map X/Y', 'info');
+      return;
+    }
+    this.recordHistory();
+    this._activeRig.macroX = pair[0];
+    this._activeRig.macroY = pair[1];
+    this.bumpRig();
+    this.notify(`X/Y mapped to ${EFFECT_SHORT_NAMES[picked!]}`, 'success');
+  }
+
+  resetXyToPreset(): void {
+    const saved = this.presets.get()[this.activePresetIdx.get()];
+    if (!saved) return;
+    const px = this._activeRig.macroX;
+    const py = this._activeRig.macroY;
+    const vx = getMacroValue(saved, px);
+    const vy = getMacroValue(saved, py);
+    this.recordHistory();
+    setMacroValueOnRig(this._activeRig, px, vx);
+    setMacroValueOnRig(this._activeRig, py, vy);
+    this.engine.setParam(px, vx);
+    this.engine.setParam(py, vy);
+    this.bumpRig();
+    this.notify('X/Y reset to preset values', 'info');
+  }
+
+  private clearTempoSync(target: TempoTarget): void {
+    const cur = this.tempoSync.get();
+    if (cur[target] === null) return;
+    this.tempoSync.set({ ...cur, [target]: null });
+  }
+
+  private applySyncedTarget(target: TempoTarget, sub: NoteSubdivision, bpm: number): void {
+    if (target === 'delay') {
+      const ms = subdivisionToMs(bpm, sub, 40, 1500);
       this._activeRig.delay.timeMs = ms;
       this.engine.setParam('delayTimeMs', ms);
-      this.bumpRig();
+    } else if (target === 'tape') {
+      const ms = subdivisionToMs(bpm, sub, 60, 1500);
+      this._activeRig.tapeDelay.timeMs = ms;
+      this.engine.setParam('tapeTimeMs', ms);
+    } else if (target === 'mod') {
+      const hz = subdivisionToHz(bpm, sub, 0.1, 8);
+      this._activeRig.modulation.rateHz = hz;
+      this.engine.setParam('modRateHz', hz);
+    } else if (target === 'h9') {
+      // spatial_h9 Dual Delay time: 60 + size * 1150 ms
+      const ms = subdivisionToMs(bpm, sub, 60, 1210);
+      const size = Math.max(0, Math.min(1, (ms - 60) / 1150));
+      this._activeRig.spatialH9.size = size;
+      this.engine.setParam('h9Size', size);
+    }
+  }
+
+  applyTempoSubdivision(target: TempoTarget, sub: NoteSubdivision): void {
+    this.recordHistory(`sync-${target}`);
+    const bpm = this.tempoBpm.get();
+    const cur = this.tempoSync.get();
+    this.tempoSync.set({ ...cur, [target]: sub });
+    this.applySyncedTarget(target, sub, bpm);
+    this.bumpRig();
+  }
+
+  setTempoBpm(nextBpm: number): void {
+    const bpm = Math.max(40, Math.min(240, Math.round(nextBpm)));
+    this.tempoBpm.set(bpm);
+    const sync = this.tempoSync.get();
+    let touched = false;
+    for (const key of ['delay', 'tape', 'mod', 'h9'] as const) {
+      const sub = sync[key];
+      if (sub) {
+        this.applySyncedTarget(key, sub, bpm);
+        touched = true;
+      }
+    }
+    if (touched) this.bumpRig();
+  }
+
+  tapMasterTempo(lockTarget?: TempoTarget): void {
+    const now = performance.now();
+    if (this.lastTapTime > 0 && now - this.lastTapTime < 1600) {
+      const interval = now - this.lastTapTime;
+      this.tapIntervals.push(interval);
+      if (this.tapIntervals.length > 4) this.tapIntervals.shift();
+      const avgMs = this.tapIntervals.reduce((a, b) => a + b, 0) / this.tapIntervals.length;
+      const bpm = Math.max(40, Math.min(240, Math.round(60000 / avgMs)));
+
+      const cur = this.tempoSync.get();
+      if (lockTarget && cur[lockTarget] === null) {
+        this.tempoSync.set({ ...cur, [lockTarget]: '1/4' });
+      }
+      this.setTempoBpm(bpm);
+    } else {
+      this.tapIntervals.length = 0;
     }
     this.lastTapTime = now;
+  }
+
+  tapDelayTempo(): void {
+    this.tapMasterTempo('delay');
   }
 
   looperAction(action: 'trigger' | 'stop' | 'clear' | 'undo' | 'stop-all' | 'clear-all', track = 0): void {
@@ -547,6 +909,7 @@ export class RigStore {
   }
 
   dispose(): void {
+    this.heldMidis.clear();
     this.remote.disconnect();
     void this.engine.stop();
   }

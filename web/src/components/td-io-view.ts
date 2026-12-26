@@ -145,8 +145,9 @@ export class TdIoView extends LitElement {
             ?disabled=${!s.running}
             .items=${[
               { value: 'mic', label: 'Live Mic' },
-              { value: 'synth', label: 'Brass Synth Loop' },
+              { value: 'synth', label: 'Synth Loop' },
               { value: 'file', label: 'Audio File' },
+              { value: 'keys', label: 'Keys' },
             ]}
             .value=${[s.source]}
             @en-change=${(e: CustomEvent<{ proposed: readonly string[] }>) => {
@@ -182,12 +183,49 @@ export class TdIoView extends LitElement {
           ></en-switch>
         </div>
         <div class="band-body">
+          <div class="inline-row">
+            <en-button-group size="small" joined label="Input conditioning presets">
+              <en-button
+                size="inherit"
+                variant="secondary"
+                @click=${() =>
+                  rigStore.applyConditioningPreset('Trombone Live', {
+                    inputTrimDb: 0,
+                    hpfHz: 55,
+                    gateThresholdDb: -52,
+                    gateEnabled: true,
+                  })}
+              >Trombone Live</en-button>
+              <en-button
+                size="inherit"
+                variant="secondary"
+                @click=${() =>
+                  rigStore.applyConditioningPreset('Soft Mic', {
+                    inputTrimDb: 8,
+                    hpfHz: 65,
+                    gateThresholdDb: -60,
+                    gateEnabled: true,
+                  })}
+              >Soft Mic (+8 dB)</en-button>
+              <en-button
+                size="inherit"
+                variant="secondary"
+                @click=${() =>
+                  rigStore.applyConditioningPreset('Keys / Clean', {
+                    inputTrimDb: 0,
+                    hpfHz: 30,
+                    gateEnabled: false,
+                  })}
+              >Keys / Clean</en-button>
+            </en-button-group>
+          </div>
           <en-slider
             size="small"
             label="Input Trim"
             min="-24" max="24" step="0.5" show-value
             .value=${s.cond.inputTrimDb}
             value-text=${`${s.cond.inputTrimDb.toFixed(1)} dB`}
+            @dblclick=${() => rigStore.setConditioning('inputTrimDb', 0)}
             @en-change=${(e: CustomEvent<{ proposed: number }>) => {
               if (e.target !== e.currentTarget) return;
               rigStore.setConditioning('inputTrimDb', e.detail.proposed);
@@ -199,6 +237,7 @@ export class TdIoView extends LitElement {
             min="20" max="160" step="1" show-value
             .value=${s.cond.hpfHz}
             value-text=${`${Math.round(s.cond.hpfHz)} Hz`}
+            @dblclick=${() => rigStore.setConditioning('hpfHz', 50)}
             @en-change=${(e: CustomEvent<{ proposed: number }>) => {
               if (e.target !== e.currentTarget) return;
               rigStore.setConditioning('hpfHz', e.detail.proposed);
@@ -211,17 +250,41 @@ export class TdIoView extends LitElement {
             ?disabled=${!s.cond.gateEnabled}
             .value=${s.cond.gateThresholdDb}
             value-text=${`${Math.round(s.cond.gateThresholdDb)} dB`}
+            @dblclick=${() => rigStore.setConditioning('gateThresholdDb', -55)}
             @en-change=${(e: CustomEvent<{ proposed: number }>) => {
               if (e.target !== e.currentTarget) return;
               rigStore.setConditioning('gateThresholdDb', e.detail.proposed);
             }}
           ></en-slider>
+          <en-toggle-group
+            size="small"
+            joined
+            allow-empty
+            label="Monitor Level Quick Snap"
+            .items=${[
+              { value: '-60', label: 'Mute' },
+              { value: '-18', label: '-18 dB' },
+              { value: '-12', label: '-12 dB' },
+              { value: '-6', label: '-6 dB' },
+              { value: '0', label: '0 dB' },
+            ]}
+            .value=${[-60, -18, -12, -6, 0].includes(s.cond.outputGainDb) ? [String(s.cond.outputGainDb)] : []}
+            @en-change=${(e: CustomEvent<{ proposed: readonly string[] }>) => {
+              if (e.target !== e.currentTarget) return;
+              const v = e.detail.proposed[0];
+              if (v === undefined) return;
+              const db = Number(v);
+              if (db > -50) rigStore.unmuteMonitorSafe(db);
+              else rigStore.setConditioning('outputGainDb', db);
+            }}
+          ></en-toggle-group>
           <en-slider
             size="small"
             label="Output Monitor Level"
             min="-60" max="6" step="0.5" show-value
             .value=${s.cond.outputGainDb}
             value-text=${`${s.cond.outputGainDb.toFixed(1)} dB`}
+            @dblclick=${() => rigStore.unmuteMonitorSafe(-12)}
             @en-change=${(e: CustomEvent<{ proposed: number }>) => {
               if (e.target !== e.currentTarget) return;
               rigStore.setConditioning('outputGainDb', e.detail.proposed);

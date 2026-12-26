@@ -23,8 +23,8 @@ export const consoleStyles = css`
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    min-height: 36px;
-    padding: 0 12px;
+    min-height: 50px;
+    padding: 6px 12px;
     background: var(--en-color-surface-subtle, #111824);
     border-bottom: 1px solid var(--en-color-line, #1f2a3b);
   }

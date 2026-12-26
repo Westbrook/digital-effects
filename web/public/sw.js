@@ -1,18 +1,18 @@
 // Minimal offline-ready service worker for Trombone DSP.
 // Uses network-first for HTML/code/WASM so updates land immediately, with cache fallback offline.
-const CACHE_NAME = 'trombone-dsp-v1';
+const CACHE_NAME = 'trombone-dsp-v2';
 const CORE_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/favicon.svg',
-  '/favicon.ico',
-  '/apple-touch-icon.png',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/icon-maskable-512.png',
-  '/dsp_core.wasm',
-  '/worklets/dsp-worklet.js',
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './favicon.svg',
+  './favicon.ico',
+  './apple-touch-icon.png',
+  './icon-192.png',
+  './icon-512.png',
+  './icon-maskable-512.png',
+  './dsp_core.wasm',
+  './worklets/dsp-worklet.js',
 ];
 
 self.addEventListener('install', (event) => {

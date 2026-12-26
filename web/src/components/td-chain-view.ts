@@ -1,13 +1,15 @@
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
 import { LitElement, css, html } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { customElement, state } from 'lit/decorators.js';
+import { CHAIN_TEMPLATES } from '../audio/effect-recipes';
 import { EFFECT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-effect-panel';
 
 /**
  * Signal routing & full-width effect inspector view.
- * Flat hairline-divided matrix: zero nested cards, balanced selection fills.
+ * Flat hairline-divided matrix: zero nested cards, balanced selection fills,
+ * drag-and-drop reordering, accessible arrow nudges, and 1-click routing templates.
  */
 @customElement('td-chain-view')
 export class TdChainView extends LitElement {
@@ -25,6 +27,14 @@ export class TdChainView extends LitElement {
         background: var(--en-color-surface, #0d121a);
       }
 
+      .template-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
       .chain-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -38,12 +48,27 @@ export class TdChainView extends LitElement {
         gap: 6px;
         padding: 8px 10px;
         background: var(--en-color-canvas, #070a0f);
-        transition: background-color 120ms ease;
+        cursor: grab;
+        transition: background-color 120ms ease, opacity 120ms ease;
+      }
+
+      .slot:active {
+        cursor: grabbing;
       }
 
       /* Balanced full-fill selection */
       .slot[data-selected='true'] {
         background: var(--en-color-selected, #142c3e);
+      }
+
+      .slot[data-dragging='true'] {
+        opacity: 0.45;
+      }
+
+      .slot[data-drop-target='true'] {
+        background: #17344a;
+        outline: 2px solid var(--en-color-focus, #38bdf8);
+        outline-offset: -2px;
       }
 
       .slot-select {
@@ -99,10 +124,43 @@ export class TdChainView extends LitElement {
     `,
   ];
 
+  @state() private dragFromIdx: number | null = null;
+  @state() private dragOverIdx: number | null = null;
+
   private readonly state = new SignalController(this, () => ({
     rev: rigStore.rigRev.get(),
     selected: rigStore.selectedEffect.get(),
   }));
+
+  private onDragStart(idx: number, e: DragEvent): void {
+    this.dragFromIdx = idx;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(idx));
+    }
+  }
+
+  private onDragOver(idx: number, e: DragEvent): void {
+    if (this.dragFromIdx === null || this.dragFromIdx === idx) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    this.dragOverIdx = idx;
+  }
+
+  private onDrop(idx: number, e: DragEvent): void {
+    e.preventDefault();
+    const from = this.dragFromIdx;
+    this.dragFromIdx = null;
+    this.dragOverIdx = null;
+    if (from !== null && from !== idx) {
+      rigStore.moveChainSlotTo(from, idx);
+    }
+  }
+
+  private onDragEnd(): void {
+    this.dragFromIdx = null;
+    this.dragOverIdx = null;
+  }
 
   override render() {
     const { selected } = this.state.snapshot;
@@ -112,15 +170,42 @@ export class TdChainView extends LitElement {
     return html`
       <section class="band" aria-label="Signal chain routing">
         <div class="section-bar">
-          <h2 class="section-title">Signal Chain (${rig.chainOrder.length} Slots)</h2>
-          <span class="mono muted" style="font-size:0.68rem;">Select to edit · Arrows to reorder</span>
+          <h2 class="section-title">Signal Chain (${rig.chainOrder.length} Slots · Drag or Arrows)</h2>
+          <div class="template-actions">
+            <en-button-group size="small" joined label="Signal chain routing templates">
+              ${CHAIN_TEMPLATES.map(
+                (tpl) => html`
+                  <en-button
+                    size="inherit"
+                    variant="secondary"
+                    @click=${() => rigStore.applyChainTemplate(tpl.order, tpl.label)}
+                  >${tpl.label}</en-button>
+                `
+              )}
+            </en-button-group>
+          </div>
         </div>
         <div class="chain-grid">
           ${rig.chainOrder.map((id, idx) => {
             const bypassed = getRigEffectBypass(rig, id);
             const isSelected = selected === id;
+            const isDragging = this.dragFromIdx === idx;
+            const isDropTarget = this.dragOverIdx === idx && this.dragFromIdx !== idx;
             return html`
-              <div class="slot" data-selected=${String(isSelected)}>
+              <div
+                class="slot"
+                draggable="true"
+                data-selected=${String(isSelected)}
+                data-dragging=${String(isDragging)}
+                data-drop-target=${String(isDropTarget)}
+                @dragstart=${(e: DragEvent) => this.onDragStart(idx, e)}
+                @dragover=${(e: DragEvent) => this.onDragOver(idx, e)}
+                @dragleave=${() => {
+                  if (this.dragOverIdx === idx) this.dragOverIdx = null;
+                }}
+                @drop=${(e: DragEvent) => this.onDrop(idx, e)}
+                @dragend=${() => this.onDragEnd()}
+              >
                 <button
                   type="button"
                   class="slot-select"

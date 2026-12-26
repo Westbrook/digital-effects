@@ -47,19 +47,33 @@ export interface AudioDiagnostics {
   autoGainControl: boolean | null;
 }
 
-export type InputSourceMode = 'mic' | 'synth' | 'file';
+export type InputSourceMode = 'mic' | 'synth' | 'file' | 'keys';
+
+interface BrassVoice {
+  osc: OscillatorNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  startedAt: number;
+}
+
+const MAX_KEY_VOICES = 8;
 
 export class DspEngineClient {
   private ctx: AudioContext | null = null;
   private worklet: AudioWorkletNode | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
+  private startPromise: Promise<InputSourceMode> | null = null;
 
   // Test audio sources
   private synthTimer: number | null = null;
   private synthGain: GainNode | null = null;
   private fileBuffer: AudioBuffer | null = null;
   private fileSource: AudioBufferSourceNode | null = null;
+
+  // Playable polyphonic keyboard input bus
+  private keysBus: GainNode | null = null;
+  private readonly activeVoices = new Map<number, BrassVoice>();
 
   public onMeters?: (meters: MeterSnapshot) => void;
   public onDiagnostics?: (diag: AudioDiagnostics) => void;
@@ -69,76 +83,96 @@ export class DspEngineClient {
   private activeSource: InputSourceMode = 'mic';
   private isPlayingTest = false;
 
-  async start(connectMic = true): Promise<InputSourceMode> {
+  async start(connectMic = true, idleSource: InputSourceMode = 'file'): Promise<InputSourceMode> {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
       }
       return this.activeSource;
     }
-
-    this.onStatus?.('Initializing AudioContext & WASM DSP...');
-
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
-    this.ctx = ctx;
-
-    const wasmResp = await fetch('/dsp_core.wasm');
-    if (!wasmResp.ok) {
-      throw new Error(`Failed to fetch dsp_core.wasm (${wasmResp.status})`);
-    }
-    const wasmBytes = await wasmResp.arrayBuffer();
-
-    await ctx.audioWorklet.addModule('/worklets/dsp-worklet.js');
-
-    const worklet = new AudioWorkletNode(ctx, 'trombone-dsp-processor', {
-      numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [2],
-      processorOptions: { wasmBytes, paramMap: PARAM_MAP },
-    });
-
-    worklet.port.onmessage = (event) => {
-      const msg = event.data;
-      if (!msg) return;
-      if (msg.type === 'meters') {
-        this.onMeters?.(msg as MeterSnapshot);
-      } else if (msg.type === 'ready') {
-        this.onStatus?.(`DSP Engine Ready @ ${msg.sampleRate} Hz`);
-        this.emitDiagnostics();
-      } else if (msg.type === 'latency-result') {
-        this.onLatencyResult?.({ latencyMs: msg.latencyMs, samples: msg.samples });
-      } else if (msg.type === 'latency-timeout') {
-        this.onLatencyResult?.(null);
-      } else if (msg.type === 'error') {
-        this.onStatus?.(`Worklet error: ${msg.message}`);
-      }
-    };
-
-    worklet.connect(ctx.destination);
-    this.worklet = worklet;
-
-    // Boot muted by default for headphone/mic safety until user enables monitoring or tests
-    this.setParam('panicMute', false);
-    this.setParam('outputGainDb', -60);
-
-    if (connectMic) {
-      try {
-        await this.enableMic();
-      } catch {
-        this.activeSource = 'synth';
-        this.startSynthLoop();
-        this.onStatus?.('Mic unavailable — running Brass Synth Loop');
-      }
-    } else {
-      this.activeSource = 'file';
+    if (this.startPromise) {
+      return this.startPromise;
     }
 
-    this.emitDiagnostics();
-    return this.activeSource;
+    this.startPromise = (async () => {
+      this.onStatus?.('Initializing AudioContext & WASM DSP...');
+
+      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.ctx = ctx;
+
+      const base = import.meta.env.BASE_URL;
+      const wasmResp = await fetch(`${base}dsp_core.wasm`);
+      if (!wasmResp.ok) {
+        await ctx.close();
+        this.ctx = null;
+        throw new Error(`Failed to fetch dsp_core.wasm (${wasmResp.status})`);
+      }
+      const wasmBytes = await wasmResp.arrayBuffer();
+
+      await ctx.audioWorklet.addModule(`${base}worklets/dsp-worklet.js`);
+
+      const worklet = new AudioWorkletNode(ctx, 'trombone-dsp-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: { wasmBytes, paramMap: PARAM_MAP },
+      });
+
+      worklet.port.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === 'meters') {
+          this.onMeters?.(msg as MeterSnapshot);
+        } else if (msg.type === 'ready') {
+          this.onStatus?.(`DSP Engine Ready @ ${msg.sampleRate} Hz`);
+          this.emitDiagnostics();
+        } else if (msg.type === 'latency-result') {
+          this.onLatencyResult?.({ latencyMs: msg.latencyMs, samples: msg.samples });
+        } else if (msg.type === 'latency-timeout') {
+          this.onLatencyResult?.(null);
+        } else if (msg.type === 'error') {
+          this.onStatus?.(`Worklet error: ${msg.message}`);
+        }
+      };
+
+      worklet.connect(ctx.destination);
+      this.worklet = worklet;
+
+      // Boot muted by default for headphone/mic safety until user enables monitoring or tests
+      this.setParam('panicMute', false);
+      this.setParam('outputGainDb', -60);
+
+      if (connectMic) {
+        try {
+          await this.enableMic();
+        } catch {
+          this.activeSource = 'synth';
+          this.startSynthLoop();
+          this.onStatus?.('Mic unavailable — running Brass Synth Loop');
+        }
+      } else {
+        this.activeSource = idleSource;
+      }
+
+      this.emitDiagnostics();
+      return this.activeSource;
+    })();
+
+    try {
+      return await this.startPromise;
+    } finally {
+      this.startPromise = null;
+    }
   }
 
   async stop(): Promise<void> {
+    this.allNotesOff();
     this.stopTestAudio();
+
+    if (this.keysBus) {
+      this.keysBus.disconnect();
+      this.keysBus = null;
+    }
 
     if (this.micSource) {
       this.micSource.disconnect();
@@ -218,6 +252,9 @@ export class DspEngineClient {
       if (this.fileBuffer) {
         this.startFileLoop();
       }
+    } else if (mode === 'keys') {
+      this.stopTestAudio();
+      this.ensureKeysBus();
     }
   }
 
@@ -329,6 +366,100 @@ export class DspEngineClient {
     this.isPlayingTest = false;
     this.stopSynthLoop();
     this.stopFileLoop();
+  }
+
+  private ensureKeysBus(): GainNode | null {
+    if (!this.ctx || !this.worklet) return null;
+    if (!this.keysBus) {
+      const bus = this.ctx.createGain();
+      bus.gain.value = 1.0;
+      bus.connect(this.worklet);
+      this.keysBus = bus;
+    }
+    return this.keysBus;
+  }
+
+  noteOn(midi: number): void {
+    if (!this.ctx || !this.worklet) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const bus = this.ensureKeysBus();
+    if (!bus) return;
+
+    // Retrigger cleanly if already active
+    if (this.activeVoices.has(midi)) {
+      this.noteOff(midi);
+    }
+
+    // Steal oldest voice when hitting polyphony cap
+    if (this.activeVoices.size >= MAX_KEY_VOICES) {
+      let oldestMidi: number | null = null;
+      let oldestTime = Infinity;
+      for (const [m, v] of this.activeVoices) {
+        if (v.startedAt < oldestTime) {
+          oldestTime = v.startedAt;
+          oldestMidi = m;
+        }
+      }
+      if (oldestMidi !== null) this.noteOff(oldestMidi);
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    // Warm sawtooth brass envelope suited for pitch/drive/reverb/delay processing
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, now);
+
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(1.2, now);
+    filter.frequency.setValueAtTime(Math.min(freq * 1.5, 420), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(Math.max(freq * 6, 900), 2400), now + 0.065);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(Math.max(freq * 3.2, 650), 1400), now + 0.28);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.02);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.11);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(bus);
+    osc.start(now);
+
+    this.activeVoices.set(midi, { osc, filter, gain, startedAt: now });
+  }
+
+  noteOff(midi: number): void {
+    const voice = this.activeVoices.get(midi);
+    if (!voice || !this.ctx) return;
+    this.activeVoices.delete(midi);
+
+    const now = this.ctx.currentTime;
+    const { osc, filter, gain } = voice;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(0, now, 0.035);
+    try {
+      osc.stop(now + 0.25);
+    } catch {
+      // ignore if already stopped
+    }
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  allNotesOff(): void {
+    for (const midi of [...this.activeVoices.keys()]) {
+      this.noteOff(midi);
+    }
   }
 
   setParam(name: string, value: number | boolean): void {

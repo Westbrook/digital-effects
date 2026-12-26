@@ -1,7 +1,16 @@
+import type { CommandPaletteCommand } from '@en-reve/elements/command-palette.js';
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement } from 'lit/decorators.js';
-import { AppTab, linToDbText, linToPct, rigStore } from '../state/rig-store';
+import type { EffectIdNum } from '../audio/presets';
+import {
+  AppTab,
+  EFFECT_NAMES,
+  getRigEffectBypass,
+  linToDbText,
+  linToPct,
+  rigStore,
+} from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-chain-view';
 import './td-io-view';
@@ -216,6 +225,21 @@ export class TdApp extends LitElement {
         border: 0;
         padding: 6px 12px;
         font-size: 0.76rem;
+        align-items: center;
+      }
+
+      .alert-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 12px;
+        width: 100%;
+      }
+
+      .alert-msg {
+        flex: 1 1 280px;
+        min-width: 0;
       }
 
       /* Edge-to-edge console tabs */
@@ -247,6 +271,14 @@ export class TdApp extends LitElement {
         padding: 0;
       }
 
+      en-tab-panel::part(base) {
+        padding: 0;
+      }
+
+      en-command-palette {
+        --en-option-list-max-block-size: min(360px, 55dvh);
+      }
+
       en-toast-region {
         position: fixed;
         right: 12px;
@@ -264,13 +296,102 @@ export class TdApp extends LitElement {
     bypassAll: rigStore.isBypassAll.get(),
     panicMute: rigStore.isPanicMute.get(),
     alertOpen: rigStore.safetyAlertOpen.get(),
+    paletteOpen: rigStore.paletteOpen.get(),
     toasts: rigStore.toasts.get(),
+    outputGainDb: rigStore.conditioning.get().outputGainDb,
+    rev: rigStore.rigRev.get(),
+    presets: rigStore.presets.get(),
+    showAll: rigStore.showAllInRack.get(),
+    canUndo: rigStore.canUndo.get(),
+    canRedo: rigStore.canRedo.get(),
+    abSlot: rigStore.abSlot.get(),
+    dirty: rigStore.isRigDirty.get(),
     effectCount: rigStore.activeRig.chainOrder.length,
   }));
 
   private readonly meterState = new SignalController(this, () => rigStore.meters.get());
 
+  private readonly handleGlobalKeyDown = (e: KeyboardEvent): void => {
+    const key = e.key.toLowerCase();
+    const mod = e.metaKey || e.ctrlKey;
+
+    if (mod && key === 'k') {
+      e.preventDefault();
+      rigStore.paletteOpen.set(!rigStore.paletteOpen.get());
+      return;
+    }
+
+    if (rigStore.paletteOpen.get()) return;
+
+    const path = e.composedPath();
+    const inTextOrControl = path.some((node) => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'EN-SELECT' ||
+        tag === 'EN-COMMAND-PALETTE' ||
+        tag === 'TD-PIANO-KEYS'
+      ) {
+        return true;
+      }
+      return node.isContentEditable;
+    });
+
+    if (mod && key === 'z' && !inTextOrControl) {
+      e.preventDefault();
+      if (e.shiftKey) rigStore.redo();
+      else rigStore.undo();
+      return;
+    }
+    if (mod && key === 'y' && !inTextOrControl) {
+      e.preventDefault();
+      rigStore.redo();
+      return;
+    }
+
+    if (mod || e.altKey || inTextOrControl) return;
+
+    // Also skip single-key shortcuts if user is typing on a focused canvas/slider/button
+    const topTarget = path[0];
+    if (topTarget instanceof HTMLCanvasElement) return;
+
+    if (key >= '1' && key <= '9') {
+      const idx = Number(key) - 1;
+      if (idx < rigStore.presets.get().length) {
+        e.preventDefault();
+        rigStore.selectPreset(idx);
+      }
+      return;
+    }
+
+    if (key === 'f') {
+      e.preventDefault();
+      rigStore.toggleFreeze();
+    } else if (key === 't') {
+      e.preventDefault();
+      rigStore.tapMasterTempo();
+    } else if (key === 'k' && rigStore.engineRunning.get()) {
+      e.preventDefault();
+      rigStore.killWet();
+    } else if (key === 'b' && rigStore.engineRunning.get()) {
+      e.preventDefault();
+      rigStore.toggleBypassAll();
+    } else if (key === 'm' && rigStore.engineRunning.get()) {
+      e.preventDefault();
+      rigStore.togglePanicMute();
+    }
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener('keydown', this.handleGlobalKeyDown);
+  }
+
   override disconnectedCallback(): void {
+    window.removeEventListener('keydown', this.handleGlobalKeyDown);
     rigStore.dispose();
     super.disconnectedCallback();
   }
@@ -283,16 +404,187 @@ export class TdApp extends LitElement {
     }
   }
 
+  private buildPaletteCommands(): readonly CommandPaletteCommand[] {
+    const s = this.shell.snapshot;
+    const rig = rigStore.activeRig;
+    const commands: CommandPaletteCommand[] = [
+      {
+        action: 'engine:toggle',
+        label: s.running ? 'Stop Audio Engine' : 'Start Audio Engine',
+        keywords: ['audio', 'power', 'mic', 'start', 'stop'],
+      },
+      {
+        action: 'monitor:unmute',
+        label: 'Unmute Output Monitor (-12 dB Safe)',
+        keywords: ['volume', 'gain', 'sound', 'hear', 'headphones', 'unmute'],
+      },
+      {
+        action: 'monitor:mute',
+        label: 'Mute Output Monitor (-60 dB)',
+        keywords: ['silence', 'quiet', 'mute', 'safety'],
+      },
+      {
+        action: 'perf:freeze',
+        label: rig.granular.freeze ? 'Unlock Granular Freeze' : 'Lock Granular Freeze',
+        keywords: ['hold', 'sustain', 'granular', 'drone'],
+        shortcut: 'F',
+      },
+      {
+        action: 'perf:tap',
+        label: `Tap Master Tempo (${rigStore.tempoBpm.get()} BPM)`,
+        keywords: ['bpm', 'clock', 'sync', 'delay', 'tempo'],
+        shortcut: 'T',
+      },
+      {
+        action: 'perf:automap',
+        label: 'Auto-Map X/Y Pad to Active Effect',
+        keywords: ['macro', 'xy', 'assign', 'pad'],
+      },
+      {
+        action: 'signal:kill-wet',
+        label: 'Kill All Wet Buffers (Keep Looper)',
+        keywords: ['clear', 'panic', 'trails', 'tails', 'reverb', 'delay'],
+        shortcut: 'K',
+        disabled: !s.running,
+      },
+      {
+        action: 'signal:bypass',
+        label: s.bypassAll ? 'Disable Global Bypass' : 'Enable Global Bypass',
+        keywords: ['dry', 'clean', 'bypass'],
+        shortcut: 'B',
+        disabled: !s.running,
+      },
+      {
+        action: 'signal:panic-mute',
+        label: s.panicMute ? 'Release Panic Mute' : 'Engage Panic Mute',
+        keywords: ['silence', 'kill', 'mute'],
+        shortcut: 'M',
+        disabled: !s.running,
+      },
+      {
+        action: 'rig:ab',
+        label: `A/B Compare (Switch to Snapshot ${s.abSlot === 'A' ? 'B' : 'A'})`,
+        keywords: ['compare', 'snapshot', 'ab', 'audition'],
+      },
+      {
+        action: 'rig:undo',
+        label: 'Undo Last Rig Edit',
+        keywords: ['back', 'revert', 'history'],
+        shortcut: '⌘Z',
+        disabled: !s.canUndo,
+      },
+      {
+        action: 'rig:redo',
+        label: 'Redo Rig Edit',
+        keywords: ['forward', 'history'],
+        shortcut: '⇧⌘Z',
+        disabled: !s.canRedo,
+      },
+      {
+        action: 'rig:save',
+        label: 'Save Edits to Active Preset',
+        keywords: ['store', 'write', 'preset'],
+      },
+      {
+        action: 'rig:revert',
+        label: 'Revert Active Preset to Saved',
+        keywords: ['discard', 'reset', 'preset'],
+        disabled: !s.dirty,
+      },
+      {
+        action: 'rack:show-all',
+        label: s.showAll ? 'Effects Rack: Active Only' : 'Effects Rack: Show All 13',
+        keywords: ['filter', 'all', 'modules', 'rack'],
+      },
+      {
+        action: 'tab:perform',
+        label: 'View: Perform Console',
+        keywords: ['presets', 'rack', 'xy', 'keys'],
+      },
+      {
+        action: 'tab:chain',
+        label: 'View: Chain & Edit Routing',
+        keywords: ['order', 'reorder', 'inspector', 'routing'],
+      },
+      {
+        action: 'tab:io',
+        label: 'View: I/O, Conditioning & Remote',
+        keywords: ['mic', 'input', 'monitor', 'latency', 'phone', 'file'],
+      },
+    ];
+
+    s.presets.forEach((p, idx) => {
+      commands.push({
+        action: `preset:${idx}`,
+        label: `Preset ${idx + 1}: ${p.name} (${p.tag})`,
+        keywords: ['load', 'patch', p.tag.toLowerCase()],
+        shortcut: String(idx + 1),
+      });
+    });
+
+    rig.chainOrder.forEach((id) => {
+      const bypassed = getRigEffectBypass(rig, id);
+      const name = EFFECT_NAMES[id];
+      commands.push({
+        action: `fx-toggle:${id}`,
+        label: `${bypassed ? 'Enable' : 'Bypass'} ${name}`,
+        keywords: ['effect', 'stomp', bypassed ? 'on' : 'off'],
+      });
+      commands.push({
+        action: `fx-inspect:${id}`,
+        label: `Inspect ${name} (Chain & Edit)`,
+        keywords: ['edit', 'open', 'effect'],
+      });
+    });
+
+    return commands;
+  }
+
+  private onPaletteAction(e: CustomEvent<{ action: string }>): void {
+    if (e.target !== e.currentTarget) return;
+    const action = e.detail.action;
+    rigStore.paletteOpen.set(false);
+
+    if (action === 'engine:toggle') void rigStore.toggleEngine();
+    else if (action === 'monitor:unmute') rigStore.unmuteMonitorSafe(-12);
+    else if (action === 'monitor:mute') rigStore.setConditioning('outputGainDb', -60);
+    else if (action === 'perf:freeze') rigStore.toggleFreeze();
+    else if (action === 'perf:tap') rigStore.tapMasterTempo();
+    else if (action === 'perf:automap') rigStore.autoMapXyToActiveEffect();
+    else if (action === 'signal:kill-wet') rigStore.killWet();
+    else if (action === 'signal:bypass') rigStore.toggleBypassAll();
+    else if (action === 'signal:panic-mute') rigStore.togglePanicMute();
+    else if (action === 'rig:ab') rigStore.toggleAbCompare();
+    else if (action === 'rig:undo') rigStore.undo();
+    else if (action === 'rig:redo') rigStore.redo();
+    else if (action === 'rig:save') rigStore.saveActivePreset();
+    else if (action === 'rig:revert') rigStore.revertPreset();
+    else if (action === 'rack:show-all') rigStore.showAllInRack.set(!rigStore.showAllInRack.get());
+    else if (action === 'tab:perform') rigStore.activeTab.set('perform');
+    else if (action === 'tab:chain') rigStore.activeTab.set('chain');
+    else if (action === 'tab:io') rigStore.activeTab.set('io');
+    else if (action.startsWith('preset:')) {
+      rigStore.selectPreset(Number(action.slice(7)));
+    } else if (action.startsWith('fx-toggle:')) {
+      rigStore.toggleEffectBypass(Number(action.slice(10)) as EffectIdNum);
+    } else if (action.startsWith('fx-inspect:')) {
+      const id = Number(action.slice(11)) as EffectIdNum;
+      rigStore.selectedEffect.set(id);
+      rigStore.activeTab.set('chain');
+    }
+  }
+
   override render() {
     const s = this.shell.snapshot;
     const m = this.meterState.snapshot;
     const inPct = linToPct(m.inputPeak);
     const outPct = linToPct(m.outputPeak);
+    const monitorMuted = s.outputGainDb <= -50 || s.panicMute;
 
     return html`
       <header class="command-bar">
         <div class="brand">
-          <img class="brand-mark" src="/favicon.svg" alt="" width="22" height="22" />
+          <img class="brand-mark" src=${`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="22" height="22" />
           <div class="brand-text">
             <h1 class="brand-title">Trombone DSP</h1>
             <span class="brand-sub">WASM · ${s.effectCount}-FX Console</span>
@@ -368,6 +660,15 @@ export class TdApp extends LitElement {
           </en-badge>
           <en-button
             size="small"
+            variant="secondary"
+            aria-label="Open command palette (Command+K)"
+            @click=${() => rigStore.paletteOpen.set(true)}
+          >
+            <en-icon slot="prefix" name="search"></en-icon>
+            ⌘K
+          </en-button>
+          <en-button
+            size="small"
             variant=${s.running ? 'danger' : 'primary'}
             @click=${() => void rigStore.toggleEngine()}
           >${s.running ? 'Stop' : 'Start'}</en-button>
@@ -388,7 +689,20 @@ export class TdApp extends LitElement {
                 }}
               >
                 <en-icon slot="icon" name="warning"></en-icon>
-                Wired headphones recommended — output boots muted at <strong>-60 dB</strong>. Start the engine, then raise Output Monitor Level in <strong>I/O &amp; Remote</strong>.
+                <div class="alert-row">
+                  <span class="alert-msg">
+                    Wired headphones recommended — output boots muted at <strong>-60 dB</strong>.
+                  </span>
+                  ${monitorMuted
+                    ? html`
+                        <en-button
+                          size="small"
+                          variant="primary"
+                          @click=${() => rigStore.unmuteMonitorSafe(-12)}
+                        >Unmute (-12 dB)</en-button>
+                      `
+                    : nothing}
+                </div>
               </en-alert>
             </div>
           `
@@ -459,6 +773,20 @@ export class TdApp extends LitElement {
           <td-io-view></td-io-view>
         </en-tab-panel>
       </en-tabs>
+
+      <en-command-palette
+        label="Command Palette"
+        search-label="Jump to preset, effect, or action"
+        placeholder="Type a preset, effect, or command..."
+        empty-text="No matching console commands"
+        .open=${s.paletteOpen}
+        .commands=${this.buildPaletteCommands()}
+        @en-action=${this.onPaletteAction}
+        @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+          if (e.target !== e.currentTarget) return;
+          rigStore.paletteOpen.set(e.detail.proposed);
+        }}
+      ></en-command-palette>
 
       <en-toast-region label="Console notifications" placement="bottom-end" max="3">
         ${s.toasts.map(

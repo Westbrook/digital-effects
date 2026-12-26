@@ -8,6 +8,7 @@ import '@en-reve/elements/define/alert.js';
 import '@en-reve/elements/define/badge.js';
 import '@en-reve/elements/define/button.js';
 import '@en-reve/elements/define/button-group.js';
+import '@en-reve/elements/define/command-palette.js';
 import '@en-reve/elements/define/file-upload.js';
 import '@en-reve/elements/define/icon.js';
 import '@en-reve/elements/define/progress-bar.js';

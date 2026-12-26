@@ -2,6 +2,12 @@ import { SignalController } from '@en-reve/primitives/interactions/signal-contro
 import { LitElement, TemplateResult, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import {
+  EFFECT_RECIPES,
+  EffectRecipe,
+  NoteSubdivision,
+  RING_FREQ_SNAPS,
+} from '../audio/effect-recipes';
+import {
   DRIVE_MODES,
   EQ_VOICINGS,
   EffectIdNum,
@@ -11,13 +17,24 @@ import {
   RigPreset,
   TAPE_HEAD_MODES,
 } from '../audio/presets';
-import { EFFECT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
+import { EFFECT_NAMES, TempoTarget, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-peq-graph';
 
 const LOOPER_STATE_LABELS = ['EMPTY', 'REC', 'PLAY', 'DUB', 'STOP'] as const;
 const LOOPER_STATE_VARIANTS = ['neutral', 'danger', 'success', 'warning', 'neutral'] as const;
 const PEQ_BAND_LABELS = ['Low Shelf', 'Low-Mid', 'High-Mid', 'High Shelf'] as const;
+
+const GRANULAR_PARAM_META: readonly { label: string; fmt: (v: number) => string }[] = [
+  { label: 'Grain Density', fmt: (v) => `${Math.round((0.25 + v * 0.7) * 100)}%` },
+  { label: 'LFO Depth / Rate', fmt: (v) => `${(0.15 + v * 2.0).toFixed(2)} Hz` },
+  { label: 'Reverse Prob', fmt: (v) => `${Math.round(v * 100)}%` },
+  { label: 'Pitch Spread', fmt: (v) => `±${(v * 12).toFixed(1)} st` },
+  { label: 'Time Scatter', fmt: (v) => `${Math.round(v * 100)}%` },
+  { label: 'Detune Spread', fmt: (v) => `±${(v * 1.5).toFixed(2)} st` },
+  { label: 'LFO Rate', fmt: (v) => `${(0.2 + v * 6.0).toFixed(1)} Hz` },
+  { label: 'Grain Density', fmt: (v) => `${Math.round((0.2 + v * 0.75) * 100)}%` },
+];
 
 type SliderSpec = {
   label: string;
@@ -26,6 +43,7 @@ type SliderSpec = {
   max: number;
   step: number;
   value: number;
+  defaultValue: number;
   valueText: string;
   apply: (rig: RigPreset, v: number) => void;
 };
@@ -102,6 +120,23 @@ export class TdEffectPanel extends LitElement {
         align-items: center;
         gap: 4px;
         flex-shrink: 0;
+      }
+
+      .recipe-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .recipe-row en-button {
+        --en-control-min-size: 26px;
+        --en-button-inline-padding: 7px;
+      }
+
+      .recipe-row en-button::part(control) {
+        font-size: 0.72rem;
       }
 
       .body {
@@ -181,6 +216,8 @@ export class TdEffectPanel extends LitElement {
   private readonly state = new SignalController(this, () => ({
     rev: rigStore.rigRev.get(),
     peqBand: rigStore.peqSelectedBand.get(),
+    bpm: rigStore.tempoBpm.get(),
+    tempoSync: rigStore.tempoSync.get(),
   }));
 
   private readonly looperMeters = new SignalController(this, () => {
@@ -193,6 +230,10 @@ export class TdEffectPanel extends LitElement {
     const v = e.detail.proposed;
     if (!Number.isFinite(v)) return;
     rigStore.mutateRig(spec.wire, (rig) => spec.apply(rig, v), v);
+  }
+
+  private onSliderReset(spec: SliderSpec): void {
+    rigStore.mutateRig(spec.wire, (rig) => spec.apply(rig, spec.defaultValue), spec.defaultValue);
   }
 
   private renderSliders(specs: SliderSpec[]): TemplateResult {
@@ -209,6 +250,7 @@ export class TdEffectPanel extends LitElement {
               show-value
               .value=${spec.value}
               value-text=${spec.valueText}
+              @dblclick=${() => this.onSliderReset(spec)}
               @en-change=${(e: CustomEvent<{ proposed: number }>) => this.onSliderChange(spec, e)}
             ></en-slider>
           `
@@ -242,11 +284,51 @@ export class TdEffectPanel extends LitElement {
     `;
   }
 
+  private renderRecipes(recipes?: readonly EffectRecipe[]): TemplateResult | typeof nothing {
+    if (!recipes || recipes.length === 0) return nothing;
+    return html`
+      <div class="recipe-row" role="group" aria-label=${`${EFFECT_NAMES[this.effectId]} quick presets`}>
+        ${recipes.map(
+          (rec) => html`
+            <en-button
+              size="small"
+              variant="secondary"
+              @click=${() => rigStore.applyEffectRecipe(this.effectId, rec)}
+            >${rec.label}</en-button>
+          `
+        )}
+      </div>
+    `;
+  }
+
+  private renderTempoSync(
+    target: TempoTarget,
+    subs: readonly NoteSubdivision[]
+  ): TemplateResult {
+    const { bpm, tempoSync } = this.state.snapshot;
+    const active = tempoSync[target];
+    return html`
+      <en-toggle-group
+        size="small"
+        joined
+        allow-empty
+        label=${`Tempo sync (${bpm} BPM)`}
+        .items=${subs.map((s) => ({ value: s, label: s }))}
+        .value=${active ? [active] : []}
+        @en-change=${(e: CustomEvent<{ proposed: readonly string[] }>) => {
+          if (e.target !== e.currentTarget) return;
+          const next = e.detail.proposed[0] as NoteSubdivision | undefined;
+          if (next) rigStore.applyTempoSubdivision(target, next);
+        }}
+      ></en-toggle-group>
+    `;
+  }
+
   private renderBody(rig: RigPreset): TemplateResult {
     switch (this.effectId) {
       case 0: {
-        const intervals = ['-24', '-12', '-7', '7', '12'];
-        const labels = ['-2o', '-1o', '-5th', '+5th', '+1o'];
+        const intervals = ['-24', '-12', '-7', '0', '7', '12'];
+        const labels = ['-2o', '-1o', '-5th', '0', '+5th', '+1o'];
         const cur = intervals.includes(String(rig.pitch.semitones)) ? [String(rig.pitch.semitones)] : [];
         return html`
           <en-toggle-group
@@ -270,7 +352,8 @@ export class TdEffectPanel extends LitElement {
               wire: 'pitchSemitones',
               min: -24, max: 12, step: 0.5,
               value: rig.pitch.semitones,
-              valueText: `${rig.pitch.semitones.toFixed(1)} st`,
+              defaultValue: -12,
+              valueText: `${rig.pitch.semitones > 0 ? '+' : ''}${rig.pitch.semitones.toFixed(1)} st`,
               apply: (r, v) => { r.pitch.semitones = v; },
             },
             {
@@ -278,6 +361,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'pitchBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.pitch.blend,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.pitch.blend * 100)}%`,
               apply: (r, v) => { r.pitch.blend = v; },
             },
@@ -286,6 +370,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'pitchToneHz',
               min: 800, max: 12000, step: 100,
               value: rig.pitch.toneHz,
+              defaultValue: 4500,
               valueText: `${Math.round(rig.pitch.toneHz)} Hz`,
               apply: (r, v) => { r.pitch.toneHz = v; },
             },
@@ -293,18 +378,35 @@ export class TdEffectPanel extends LitElement {
         `;
       }
 
-      case 1:
+      case 1: {
+        const curSnap = RING_FREQ_SNAPS.find((s) => Math.abs(s.hz - rig.ring.freqHz) < 1);
         return html`
           ${this.renderModeGroup('Carrier waveform', ['Sine', 'Triangle'], rig.ring.waveform, (i) => {
             const w = i === 1 ? 1 : 0;
             rigStore.mutateRig('ringWaveform', (r) => { r.ring.waveform = w; }, w);
           }, true)}
+          <en-toggle-group
+            size="small"
+            joined
+            allow-empty
+            label="Musical carrier tuning (Bb horn)"
+            .items=${RING_FREQ_SNAPS.map((s) => ({ value: String(s.hz), label: s.label }))}
+            .value=${curSnap ? [String(curSnap.hz)] : []}
+            @en-change=${(e: CustomEvent<{ proposed: readonly string[] }>) => {
+              if (e.target !== e.currentTarget) return;
+              const raw = e.detail.proposed[0];
+              if (raw === undefined) return;
+              const hz = Number(raw);
+              rigStore.mutateRig('ringFreqHz', (r) => { r.ring.freqHz = hz; }, hz);
+            }}
+          ></en-toggle-group>
           ${this.renderSliders([
             {
               label: 'Carrier Freq',
               wire: 'ringFreqHz',
               min: 2, max: 1000, step: 1,
               value: rig.ring.freqHz,
+              defaultValue: 117,
               valueText: `${Math.round(rig.ring.freqHz)} Hz`,
               apply: (r, v) => { r.ring.freqHz = v; },
             },
@@ -313,6 +415,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'ringEnvMod',
               min: 0, max: 1, step: 0.01,
               value: rig.ring.envMod,
+              defaultValue: 0.25,
               valueText: `${Math.round(rig.ring.envMod * 100)}%`,
               apply: (r, v) => { r.ring.envMod = v; },
             },
@@ -321,14 +424,17 @@ export class TdEffectPanel extends LitElement {
               wire: 'ringBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.ring.blend,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.ring.blend * 100)}%`,
               apply: (r, v) => { r.ring.blend = v; },
             },
           ])}
         `;
+      }
 
       case 2:
         return html`
+          ${this.renderRecipes(EFFECT_RECIPES[2])}
           <div class="action-strip">
             <en-toggle-button
               size="small"
@@ -347,6 +453,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'reverbDecay',
               min: 0.05, max: 0.98, step: 0.01,
               value: rig.reverb.decay,
+              defaultValue: 0.65,
               valueText: `${Math.round(rig.reverb.decay * 100)}%`,
               apply: (r, v) => { r.reverb.decay = v; },
             },
@@ -355,6 +462,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'reverbDamping',
               min: 0, max: 1, step: 0.01,
               value: rig.reverb.damping,
+              defaultValue: 0.4,
               valueText: `${Math.round(rig.reverb.damping * 100)}%`,
               apply: (r, v) => { r.reverb.damping = v; },
             },
@@ -363,6 +471,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'reverbPreDelayMs',
               min: 0, max: 120, step: 1,
               value: rig.reverb.preDelayMs,
+              defaultValue: 20,
               valueText: `${Math.round(rig.reverb.preDelayMs)} ms`,
               apply: (r, v) => { r.reverb.preDelayMs = v; },
             },
@@ -371,6 +480,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'reverbModDepth',
               min: 0, max: 1, step: 0.01,
               value: rig.reverb.modDepth,
+              defaultValue: 0.25,
               valueText: `${Math.round(rig.reverb.modDepth * 100)}%`,
               apply: (r, v) => { r.reverb.modDepth = v; },
             },
@@ -379,14 +489,26 @@ export class TdEffectPanel extends LitElement {
               wire: 'reverbBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.reverb.blend,
+              defaultValue: 0.32,
               valueText: `${Math.round(rig.reverb.blend * 100)}%`,
               apply: (r, v) => { r.reverb.blend = v; },
             },
           ])}
         `;
 
-      case 3:
+      case 3: {
+        const isPitchMode = rig.granular.mode >= 5;
+        const paramMeta = GRANULAR_PARAM_META[rig.granular.mode] ?? GRANULAR_PARAM_META[0];
+        const delayOrPitchText = isPitchMode
+          ? `${(rig.granular.delayPitch * 2 - 1) * 12 >= 0 ? '+' : ''}${((rig.granular.delayPitch * 2 - 1) * 12).toFixed(1)} st`
+          : `${Math.round(20 + rig.granular.delayPitch * 2180)} ms`;
+        const chopText =
+          rig.granular.chop <= 0.5
+            ? `${Math.round(35 + rig.granular.chop * 2 * 325)} ms`
+            : `Auto ${Math.round((rig.granular.chop - 0.5) * 200)}%`;
+
         return html`
+          ${this.renderRecipes(EFFECT_RECIPES[3])}
           ${this.renderModeGroup('Granular mode', GRANULAR_MODES, rig.granular.mode, (i) => {
             rigStore.mutateRig('granularMode', (r) => { r.granular.mode = i; }, i);
           })}
@@ -414,27 +536,30 @@ export class TdEffectPanel extends LitElement {
           </div>
           ${this.renderSliders([
             {
-              label: rig.granular.mode >= 5 ? 'Pitch Shift' : 'Delay Time',
+              label: isPitchMode ? (rig.granular.mode === 6 ? 'Pitch Sweep' : 'Pitch Shift') : 'Delay Time',
               wire: 'granularDelayPitch',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.delayPitch,
-              valueText: `${Math.round(rig.granular.delayPitch * 100)}%`,
+              defaultValue: 0.3,
+              valueText: delayOrPitchText,
               apply: (r, v) => { r.granular.delayPitch = v; },
             },
             {
-              label: 'Mode Param',
+              label: paramMeta.label,
               wire: 'granularParam',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.param,
-              valueText: `${Math.round(rig.granular.param * 100)}%`,
+              defaultValue: 0.5,
+              valueText: paramMeta.fmt(rig.granular.param),
               apply: (r, v) => { r.granular.param = v; },
             },
             {
-              label: 'Chop / Auto-Freeze',
+              label: rig.granular.chop > 0.5 ? 'Auto-Freeze Threshold' : 'Grain Size',
               wire: 'granularChop',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.chop,
-              valueText: `${Math.round(rig.granular.chop * 100)}%`,
+              defaultValue: 0.35,
+              valueText: chopText,
               apply: (r, v) => { r.granular.chop = v; },
             },
             {
@@ -442,6 +567,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'granularFeedback',
               min: 0, max: 0.95, step: 0.01,
               value: rig.granular.feedback,
+              defaultValue: 0.5,
               valueText: `${Math.round(rig.granular.feedback * 100)}%`,
               apply: (r, v) => { r.granular.feedback = v; },
             },
@@ -450,47 +576,56 @@ export class TdEffectPanel extends LitElement {
               wire: 'granularBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.blend,
+              defaultValue: 0.48,
               valueText: `${Math.round(rig.granular.blend * 100)}%`,
               apply: (r, v) => { r.granular.blend = v; },
             },
           ])}
         `;
+      }
 
       case 4:
-        return this.renderSliders([
-          {
-            label: 'Sustain',
-            wire: 'compSustain',
-            min: 0, max: 1, step: 0.01,
-            value: rig.compressor.sustain,
-            valueText: `${Math.round(rig.compressor.sustain * 100)}%`,
-            apply: (r, v) => { r.compressor.sustain = v; },
-          },
-          {
-            label: 'Attack',
-            wire: 'compAttackMs',
-            min: 2, max: 50, step: 1,
-            value: rig.compressor.attackMs,
-            valueText: `${Math.round(rig.compressor.attackMs)} ms`,
-            apply: (r, v) => { r.compressor.attackMs = v; },
-          },
-          {
-            label: 'Makeup Level',
-            wire: 'compLevelDb',
-            min: -6, max: 12, step: 0.5,
-            value: rig.compressor.levelDb,
-            valueText: `${rig.compressor.levelDb.toFixed(1)} dB`,
-            apply: (r, v) => { r.compressor.levelDb = v; },
-          },
-          {
-            label: 'Parallel Blend',
-            wire: 'compBlend',
-            min: 0, max: 1, step: 0.01,
-            value: rig.compressor.blend,
-            valueText: `${Math.round(rig.compressor.blend * 100)}%`,
-            apply: (r, v) => { r.compressor.blend = v; },
-          },
-        ]);
+        return html`
+          ${this.renderRecipes(EFFECT_RECIPES[4])}
+          ${this.renderSliders([
+            {
+              label: 'Sustain',
+              wire: 'compSustain',
+              min: 0, max: 1, step: 0.01,
+              value: rig.compressor.sustain,
+              defaultValue: 0.4,
+              valueText: `${Math.round(rig.compressor.sustain * 100)}%`,
+              apply: (r, v) => { r.compressor.sustain = v; },
+            },
+            {
+              label: 'Attack',
+              wire: 'compAttackMs',
+              min: 2, max: 50, step: 1,
+              value: rig.compressor.attackMs,
+              defaultValue: 14,
+              valueText: `${Math.round(rig.compressor.attackMs)} ms`,
+              apply: (r, v) => { r.compressor.attackMs = v; },
+            },
+            {
+              label: 'Makeup Level',
+              wire: 'compLevelDb',
+              min: -6, max: 12, step: 0.5,
+              value: rig.compressor.levelDb,
+              defaultValue: 2,
+              valueText: `${rig.compressor.levelDb.toFixed(1)} dB`,
+              apply: (r, v) => { r.compressor.levelDb = v; },
+            },
+            {
+              label: 'Parallel Blend',
+              wire: 'compBlend',
+              min: 0, max: 1, step: 0.01,
+              value: rig.compressor.blend,
+              defaultValue: 0.7,
+              valueText: `${Math.round(rig.compressor.blend * 100)}%`,
+              apply: (r, v) => { r.compressor.blend = v; },
+            },
+          ])}
+        `;
 
       case 5:
         return html`
@@ -504,6 +639,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'eqLowDb',
               min: -12, max: 12, step: 0.5,
               value: rig.toneEq.lowDb,
+              defaultValue: 0,
               valueText: `${rig.toneEq.lowDb.toFixed(1)} dB`,
               apply: (r, v) => { r.toneEq.lowDb = v; },
             },
@@ -512,6 +648,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'eqMidDb',
               min: -12, max: 12, step: 0.5,
               value: rig.toneEq.midDb,
+              defaultValue: 0,
               valueText: `${rig.toneEq.midDb.toFixed(1)} dB`,
               apply: (r, v) => { r.toneEq.midDb = v; },
             },
@@ -520,6 +657,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'eqHighDb',
               min: -12, max: 12, step: 0.5,
               value: rig.toneEq.highDb,
+              defaultValue: 0,
               valueText: `${rig.toneEq.highDb.toFixed(1)} dB`,
               apply: (r, v) => { r.toneEq.highDb = v; },
             },
@@ -528,6 +666,7 @@ export class TdEffectPanel extends LitElement {
 
       case 6:
         return html`
+          ${this.renderRecipes(EFFECT_RECIPES[6])}
           ${this.renderModeGroup('Drive mode', DRIVE_MODES, rig.driveSynth.mode, (i) => {
             rigStore.mutateRig('driveMode', (r) => { r.driveSynth.mode = i; }, i);
           }, true)}
@@ -537,6 +676,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'driveAmount',
               min: 0, max: 1, step: 0.01,
               value: rig.driveSynth.drive,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.driveSynth.drive * 100)}%`,
               apply: (r, v) => { r.driveSynth.drive = v; },
             },
@@ -545,6 +685,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'driveToneHz',
               min: 600, max: 8000, step: 50,
               value: rig.driveSynth.toneHz,
+              defaultValue: 3200,
               valueText: `${Math.round(rig.driveSynth.toneHz)} Hz`,
               apply: (r, v) => { r.driveSynth.toneHz = v; },
             },
@@ -553,6 +694,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'driveBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.driveSynth.blend,
+              defaultValue: 0.55,
               valueText: `${Math.round(rig.driveSynth.blend * 100)}%`,
               apply: (r, v) => { r.driveSynth.blend = v; },
             },
@@ -564,12 +706,14 @@ export class TdEffectPanel extends LitElement {
           ${this.renderModeGroup('Modulation mode', MOD_MODES, rig.modulation.mode, (i) => {
             rigStore.mutateRig('modMode', (r) => { r.modulation.mode = i; }, i);
           }, true)}
+          ${this.renderTempoSync('mod', ['1/2', '1/4', '1/8', '1/16'])}
           ${this.renderSliders([
             {
               label: 'LFO Rate',
               wire: 'modRateHz',
               min: 0.1, max: 8, step: 0.05,
               value: rig.modulation.rateHz,
+              defaultValue: 1.2,
               valueText: `${rig.modulation.rateHz.toFixed(2)} Hz`,
               apply: (r, v) => { r.modulation.rateHz = v; },
             },
@@ -578,6 +722,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'modDepth',
               min: 0, max: 1, step: 0.01,
               value: rig.modulation.depth,
+              defaultValue: 0.55,
               valueText: `${Math.round(rig.modulation.depth * 100)}%`,
               apply: (r, v) => { r.modulation.depth = v; },
             },
@@ -586,6 +731,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'modFeedback',
               min: 0, max: 0.85, step: 0.01,
               value: rig.modulation.feedback,
+              defaultValue: 0.25,
               valueText: `${Math.round(rig.modulation.feedback * 100)}%`,
               apply: (r, v) => { r.modulation.feedback = v; },
             },
@@ -594,6 +740,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'modBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.modulation.blend,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.modulation.blend * 100)}%`,
               apply: (r, v) => { r.modulation.blend = v; },
             },
@@ -602,8 +749,9 @@ export class TdEffectPanel extends LitElement {
 
       case 8:
         return html`
+          ${this.renderTempoSync('delay', ['1/4', '1/8.', '1/8', '1/4T', '1/16'])}
           <div class="action-strip">
-            <en-button size="small" variant="primary" @click=${() => rigStore.tapDelayTempo()}>Tap Tempo</en-button>
+            <en-button size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('delay')}>Tap</en-button>
             <en-toggle-button
               size="small"
               variant="secondary"
@@ -621,6 +769,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'delayTimeMs',
               min: 40, max: 1500, step: 5,
               value: rig.delay.timeMs,
+              defaultValue: 360,
               valueText: `${Math.round(rig.delay.timeMs)} ms`,
               apply: (r, v) => { r.delay.timeMs = v; },
             },
@@ -629,6 +778,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'delayFeedback',
               min: 0, max: 0.92, step: 0.01,
               value: rig.delay.feedback,
+              defaultValue: 0.42,
               valueText: `${Math.round(rig.delay.feedback * 100)}%`,
               apply: (r, v) => { r.delay.feedback = v; },
             },
@@ -637,6 +787,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'delayToneHz',
               min: 1000, max: 12000, step: 100,
               value: rig.delay.toneHz,
+              defaultValue: 4200,
               valueText: `${Math.round(rig.delay.toneHz)} Hz`,
               apply: (r, v) => { r.delay.toneHz = v; },
             },
@@ -645,6 +796,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'delayBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.delay.blend,
+              defaultValue: 0.35,
               valueText: `${Math.round(rig.delay.blend * 100)}%`,
               apply: (r, v) => { r.delay.blend = v; },
             },
@@ -656,7 +808,9 @@ export class TdEffectPanel extends LitElement {
           ${this.renderModeGroup('Tape head mode', TAPE_HEAD_MODES, rig.tapeDelay.headMode, (i) => {
             rigStore.mutateRig('tapeHeadMode', (r) => { r.tapeDelay.headMode = i; }, i);
           }, true)}
+          ${this.renderTempoSync('tape', ['1/4', '1/8.', '1/8', '1/4T'])}
           <div class="action-strip">
+            <en-button size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('tape')}>Tap</en-button>
             <en-toggle-button
               size="small"
               variant="secondary"
@@ -674,6 +828,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'tapeTimeMs',
               min: 60, max: 1500, step: 5,
               value: rig.tapeDelay.timeMs,
+              defaultValue: 380,
               valueText: `${Math.round(rig.tapeDelay.timeMs)} ms`,
               apply: (r, v) => { r.tapeDelay.timeMs = v; },
             },
@@ -682,6 +837,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'tapeRepeats',
               min: 0, max: 0.95, step: 0.01,
               value: rig.tapeDelay.repeats,
+              defaultValue: 0.48,
               valueText: `${Math.round(rig.tapeDelay.repeats * 100)}%`,
               apply: (r, v) => { r.tapeDelay.repeats = v; },
             },
@@ -690,6 +846,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'tapeWowFlutter',
               min: 0, max: 1, step: 0.01,
               value: rig.tapeDelay.wowFlutter,
+              defaultValue: 0.35,
               valueText: `${Math.round(rig.tapeDelay.wowFlutter * 100)}%`,
               apply: (r, v) => { r.tapeDelay.wowFlutter = v; },
             },
@@ -698,6 +855,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'tapeAge',
               min: 0, max: 1, step: 0.01,
               value: rig.tapeDelay.tapeAge,
+              defaultValue: 0.4,
               valueText: `${Math.round(rig.tapeDelay.tapeAge * 100)}%`,
               apply: (r, v) => { r.tapeDelay.tapeAge = v; },
             },
@@ -706,17 +864,29 @@ export class TdEffectPanel extends LitElement {
               wire: 'tapeBlend',
               min: 0, max: 1, step: 0.01,
               value: rig.tapeDelay.blend,
+              defaultValue: 0.42,
               valueText: `${Math.round(rig.tapeDelay.blend * 100)}%`,
               apply: (r, v) => { r.tapeDelay.blend = v; },
             },
           ])}
         `;
 
-      case 10:
+      case 10: {
+        const mode = rig.spatialH9.mode;
+        const isDualDelay = mode === 2;
+        const sizeLabel = isDualDelay ? 'Delay Time' : mode === 1 ? 'Gravity Size' : 'Space Size';
+        const sizeText = isDualDelay
+          ? `${Math.round(60 + rig.spatialH9.size * 1150)} ms`
+          : `${Math.round(rig.spatialH9.size * 100)}%`;
+        const decayLabel = isDualDelay ? 'Cross Feedback' : mode === 1 ? 'Decay / Gravity' : 'Decay';
+        const pitchLabel = isDualDelay ? 'Pitch Feedback' : mode === 1 ? 'Sub / Swell' : 'Shimmer (+1o/+5th)';
+
         return html`
-          ${this.renderModeGroup('H9 algorithm', H9_MODES, rig.spatialH9.mode, (i) => {
+          ${this.renderRecipes(EFFECT_RECIPES[10])}
+          ${this.renderModeGroup('H9 algorithm', H9_MODES, mode, (i) => {
             rigStore.mutateRig('h9Mode', (r) => { r.spatialH9.mode = i; }, i);
           }, true)}
+          ${isDualDelay ? this.renderTempoSync('h9', ['1/4', '1/8.', '1/8']) : nothing}
           <div class="action-strip">
             <en-toggle-button
               size="small"
@@ -731,34 +901,38 @@ export class TdEffectPanel extends LitElement {
           </div>
           ${this.renderSliders([
             {
-              label: 'Space Size',
+              label: sizeLabel,
               wire: 'h9Size',
               min: 0, max: 1, step: 0.01,
               value: rig.spatialH9.size,
-              valueText: `${Math.round(rig.spatialH9.size * 100)}%`,
+              defaultValue: 0.65,
+              valueText: sizeText,
               apply: (r, v) => { r.spatialH9.size = v; },
             },
             {
-              label: 'Decay / Gravity',
+              label: decayLabel,
               wire: 'h9Decay',
               min: 0.05, max: 0.99, step: 0.01,
               value: rig.spatialH9.decay,
+              defaultValue: 0.78,
               valueText: `${Math.round(rig.spatialH9.decay * 100)}%`,
               apply: (r, v) => { r.spatialH9.decay = v; },
             },
             {
-              label: 'Shimmer / Pitch',
+              label: pitchLabel,
               wire: 'h9PitchAmount',
               min: 0, max: 1, step: 0.01,
               value: rig.spatialH9.pitchAmount,
+              defaultValue: 0.55,
               valueText: `${Math.round(rig.spatialH9.pitchAmount * 100)}%`,
               apply: (r, v) => { r.spatialH9.pitchAmount = v; },
             },
             {
-              label: 'Orbital Mod',
+              label: isDualDelay ? 'Tap Mod' : 'Orbital Mod',
               wire: 'h9ModDepth',
               min: 0, max: 1, step: 0.01,
               value: rig.spatialH9.modDepth,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.spatialH9.modDepth * 100)}%`,
               apply: (r, v) => { r.spatialH9.modDepth = v; },
             },
@@ -767,6 +941,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'h9ToneHz',
               min: 1000, max: 12000, step: 100,
               value: rig.spatialH9.toneHz,
+              defaultValue: 6800,
               valueText: `${Math.round(rig.spatialH9.toneHz)} Hz`,
               apply: (r, v) => { r.spatialH9.toneHz = v; },
             },
@@ -775,11 +950,13 @@ export class TdEffectPanel extends LitElement {
               wire: 'h9Blend',
               min: 0, max: 1, step: 0.01,
               value: rig.spatialH9.blend,
+              defaultValue: 0.45,
               valueText: `${Math.round(rig.spatialH9.blend * 100)}%`,
               apply: (r, v) => { r.spatialH9.blend = v; },
             },
           ])}
         `;
+      }
 
       case 11: {
         const tracks = this.looperMeters.snapshot;
@@ -808,6 +985,10 @@ export class TdEffectPanel extends LitElement {
               const stateIdx = tr?.state ?? 0;
               const stateText = `${LOOPER_STATE_LABELS[stateIdx] ?? 'EMPTY'}${tr && tr.lenSec > 0.05 ? ` · ${tr.lenSec.toFixed(1)}s` : ''}`;
               const variant = LOOPER_STATE_VARIANTS[stateIdx] ?? 'neutral';
+              const nextActionLabel =
+                stateIdx === 0 ? 'Rec' : stateIdx === 1 ? 'Play' : stateIdx === 2 ? 'Dub' : 'Play';
+              const nextActionVariant =
+                stateIdx === 1 ? 'danger' : stateIdx === 2 ? 'secondary' : 'primary';
               return html`
                 <div class="looper-track">
                   <div class="looper-head">
@@ -822,7 +1003,7 @@ export class TdEffectPanel extends LitElement {
                   ></en-progress-bar>
                   <div class="action-strip">
                     <en-button-group size="small" joined label=${`Track ${t + 1} transport`}>
-                      <en-button size="inherit" variant="primary" @click=${() => rigStore.looperAction('trigger', t)}>Rec/Play</en-button>
+                      <en-button size="inherit" variant=${nextActionVariant} @click=${() => rigStore.looperAction('trigger', t)}>${nextActionLabel}</en-button>
                       <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('stop', t)}>Stop</en-button>
                       <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('undo', t)}>Undo</en-button>
                       <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('clear', t)}>Clear</en-button>
@@ -860,6 +1041,7 @@ export class TdEffectPanel extends LitElement {
                       wire: t === 0 ? 'looperTrack0Level' : 'looperTrack1Level',
                       min: 0, max: 1.5, step: 0.01,
                       value: lvl,
+                      defaultValue: 0.95,
                       valueText: `${Math.round(lvl * 100)}%`,
                       apply: (r, v) => {
                         if (t === 0) r.looper.track0Level = v;
@@ -877,6 +1059,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'looperDubFeedback',
               min: 0.3, max: 1, step: 0.01,
               value: rig.looper.dubFeedback,
+              defaultValue: 0.95,
               valueText: `${Math.round(rig.looper.dubFeedback * 100)}%`,
               apply: (r, v) => { r.looper.dubFeedback = v; },
             },
@@ -885,6 +1068,7 @@ export class TdEffectPanel extends LitElement {
               wire: 'looperMix',
               min: 0, max: 1.5, step: 0.01,
               value: rig.looper.mix,
+              defaultValue: 1.0,
               valueText: `${Math.round(rig.looper.mix * 100)}%`,
               apply: (r, v) => { r.looper.mix = v; },
             },
@@ -896,7 +1080,10 @@ export class TdEffectPanel extends LitElement {
       default: {
         const bIdx = this.state.snapshot.peqBand;
         const band = rig.parametricEq.bands[bIdx];
+        const defaultFreqs = [110, 420, 1800, 4800];
+        const defaultQs = [0.75, 1.4, 1.4, 0.75];
         return html`
+          ${this.renderRecipes(EFFECT_RECIPES[12])}
           <td-peq-graph mode="parametric"></td-peq-graph>
           ${this.renderModeGroup('EQ band', PEQ_BAND_LABELS, bIdx, (i) => {
             rigStore.peqSelectedBand.set(i);
@@ -907,6 +1094,7 @@ export class TdEffectPanel extends LitElement {
               wire: `peqBand${bIdx}Freq`,
               min: 30, max: 14000, step: 10,
               value: band.freqHz,
+              defaultValue: defaultFreqs[bIdx] ?? 1000,
               valueText: `${Math.round(band.freqHz)} Hz`,
               apply: (r, v) => { r.parametricEq.bands[bIdx].freqHz = v; },
             },
@@ -915,6 +1103,7 @@ export class TdEffectPanel extends LitElement {
               wire: `peqBand${bIdx}Gain`,
               min: -15, max: 15, step: 0.5,
               value: band.gainDb,
+              defaultValue: 0,
               valueText: `${band.gainDb.toFixed(1)} dB`,
               apply: (r, v) => { r.parametricEq.bands[bIdx].gainDb = v; },
             },
@@ -923,6 +1112,7 @@ export class TdEffectPanel extends LitElement {
               wire: `peqBand${bIdx}Q`,
               min: 0.35, max: 8, step: 0.05,
               value: band.q,
+              defaultValue: defaultQs[bIdx] ?? 1.0,
               valueText: band.q.toFixed(2),
               apply: (r, v) => { r.parametricEq.bands[bIdx].q = v; },
             },
@@ -947,6 +1137,15 @@ export class TdEffectPanel extends LitElement {
           <span class="title">${EFFECT_NAMES[this.effectId]}</span>
         </div>
         <div class="head-actions">
+          <en-button
+            size="small"
+            variant="secondary"
+            icon-only
+            @click=${() => rigStore.resetEffect(this.effectId)}
+          >
+            <en-icon slot="prefix" name="undo"></en-icon>
+            <span slot="label">Reset ${EFFECT_NAMES[this.effectId]} to defaults</span>
+          </en-button>
           ${this.allowMinimize && !bypassed
             ? html`<en-button
                 size="small"

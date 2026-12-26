@@ -1,14 +1,15 @@
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
 import { LitElement, css, html } from 'lit';
 import { customElement } from 'lit/decorators.js';
+import { formatMacroValue, macroOwnerEffectId } from '../audio/effect-recipes';
 import { MACRO_TARGETS, MacroTarget } from '../audio/presets';
-import { getMacroValue, rigStore } from '../state/rig-store';
+import { getMacroValue, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 
 /**
  * Accessible X/Y macro performance pad Web Component.
- * Pointer-capture sweep, keyboard arrow control (Shift = coarse),
- * and En Reve `en-select` target pickers.
+ * Pointer-capture sweep, double-click preset reset, keyboard arrow control
+ * (Shift = coarse), 1-click Auto-Map to active effect, and unit-formatted readouts.
  */
 @customElement('td-xy-pad')
 export class TdXyPad extends LitElement {
@@ -18,15 +19,15 @@ export class TdXyPad extends LitElement {
       :host {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
       }
 
       .pad {
         position: relative;
         width: 100%;
-        aspect-ratio: 4 / 3;
-        min-height: 176px;
-        max-height: 240px;
+        aspect-ratio: 16 / 10;
+        min-height: 152px;
+        max-height: 196px;
         border-radius: var(--en-radius-control, 5px);
         background:
           radial-gradient(circle at center, transparent 22%, rgba(56, 189, 248, 0.08) 22.5%, transparent 23%),
@@ -71,8 +72,8 @@ export class TdXyPad extends LitElement {
 
       .puck {
         position: absolute;
-        width: 22px;
-        height: 22px;
+        width: 20px;
+        height: 20px;
         border-radius: 50%;
         background: var(--en-color-action, #f5a623);
         border: 2px solid #070a0f;
@@ -83,13 +84,13 @@ export class TdXyPad extends LitElement {
       .cross-tag {
         position: absolute;
         font-family: var(--font-mono);
-        font-size: 0.62rem;
-        letter-spacing: 0.06em;
+        font-size: 0.6rem;
+        letter-spacing: 0.05em;
         text-transform: uppercase;
         color: var(--en-color-text-muted, #8b9bb4);
         pointer-events: none;
-        padding: 3px 5px;
-        background: rgba(7, 10, 15, 0.72);
+        padding: 2px 5px;
+        background: rgba(7, 10, 15, 0.78);
       }
 
       .tag-x {
@@ -100,6 +101,13 @@ export class TdXyPad extends LitElement {
       .tag-y {
         left: 4px;
         top: 4px;
+      }
+
+      .readout-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: stretch;
+        gap: 6px;
       }
 
       .readout {
@@ -116,10 +124,11 @@ export class TdXyPad extends LitElement {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 5px 8px;
+        gap: 4px;
+        padding: 4px 7px;
         background: #05080c;
         font-family: var(--font-mono);
-        font-size: 0.72rem;
+        font-size: 0.68rem;
         font-variant-numeric: tabular-nums;
       }
 
@@ -130,6 +139,17 @@ export class TdXyPad extends LitElement {
       .readout-cell .v {
         color: var(--en-color-action-text, #f5b947);
         font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .readout-cell.is-off .v {
+        color: var(--en-color-text-muted, #8b9bb4);
+        text-decoration: line-through;
+      }
+
+      .automap-btn {
+        --en-control-min-size: 28px;
+        --en-button-inline-padding: 8px;
       }
 
       en-select {
@@ -147,12 +167,13 @@ export class TdXyPad extends LitElement {
     const vx = getMacroValue(rig, tx.param);
     const vy = getMacroValue(rig, ty.param);
     return {
+      rig,
       macroX: tx.param,
       macroY: ty.param,
-      labelX: tx.label,
-      labelY: ty.label,
-      vx,
-      vy,
+      vxText: formatMacroValue(tx.param, vx),
+      vyText: formatMacroValue(ty.param, vy),
+      xBypassed: getRigEffectBypass(rig, macroOwnerEffectId(tx.param)),
+      yBypassed: getRigEffectBypass(rig, macroOwnerEffectId(ty.param)),
       normX: Math.max(0, Math.min(1, (vx - tx.min) / (tx.max - tx.min))),
       normY: Math.max(0, Math.min(1, (vy - ty.min) / (ty.max - ty.min))),
     };
@@ -184,7 +205,11 @@ export class TdXyPad extends LitElement {
     else if (e.key === 'ArrowRight') normX += step;
     else if (e.key === 'ArrowUp') normY += step;
     else if (e.key === 'ArrowDown') normY -= step;
-    else return;
+    else if (e.key === '0' || e.key === 'Backspace') {
+      e.preventDefault();
+      rigStore.resetXyToPreset();
+      return;
+    } else return;
     e.preventDefault();
     rigStore.applyXyNormalized(normX, normY);
   };
@@ -201,9 +226,10 @@ export class TdXyPad extends LitElement {
         class="pad"
         tabindex="0"
         role="application"
-        aria-label="Macro X/Y pad. Drag or press arrow keys to sweep. Hold Shift for larger steps."
+        aria-label="Macro X/Y pad. Drag or press arrow keys to sweep, double-click to reset to preset."
         @pointerdown=${this.onPointerDown}
         @pointermove=${this.onPointerMove}
+        @dblclick=${() => rigStore.resetXyToPreset()}
         @keydown=${this.onKeyDown}
       >
         <div class="axis-h"></div>
@@ -213,9 +239,22 @@ export class TdXyPad extends LitElement {
         <div class="puck" style=${`left:${(s.normX * 100).toFixed(2)}%;top:${((1 - s.normY) * 100).toFixed(2)}%;`}></div>
       </div>
 
-      <div class="readout" aria-live="off">
-        <div class="readout-cell"><span class="k">X</span><span class="v">${s.vx.toFixed(2)}</span></div>
-        <div class="readout-cell"><span class="k">Y</span><span class="v">${s.vy.toFixed(2)}</span></div>
+      <div class="readout-row">
+        <div class="readout" aria-live="off">
+          <div class=${`readout-cell${s.xBypassed ? ' is-off' : ''}`} title=${s.xBypassed ? 'Target effect is bypassed' : ''}>
+            <span class="k">X</span><span class="v">${s.vxText}</span>
+          </div>
+          <div class=${`readout-cell${s.yBypassed ? ' is-off' : ''}`} title=${s.yBypassed ? 'Target effect is bypassed' : ''}>
+            <span class="k">Y</span><span class="v">${s.vyText}</span>
+          </div>
+        </div>
+        <en-button
+          class="automap-btn"
+          size="small"
+          variant="secondary"
+          aria-label="Auto-map X and Y axes to active effect"
+          @click=${() => rigStore.autoMapXyToActiveEffect()}
+        >Auto</en-button>
       </div>
 
       <en-select
@@ -224,7 +263,10 @@ export class TdXyPad extends LitElement {
         .value=${s.macroX}
         @en-change=${(e: CustomEvent<{ proposed: string }>) => this.onSelectAxis('x', e)}
       >
-        ${MACRO_TARGETS.map((t) => html`<en-select-option value=${t.param}>${t.label}</en-select-option>`)}
+        ${MACRO_TARGETS.map((t) => {
+          const off = getRigEffectBypass(s.rig, macroOwnerEffectId(t.param));
+          return html`<en-select-option value=${t.param}>${off ? `${t.label} (OFF)` : t.label}</en-select-option>`;
+        })}
       </en-select>
 
       <en-select
@@ -233,7 +275,10 @@ export class TdXyPad extends LitElement {
         .value=${s.macroY}
         @en-change=${(e: CustomEvent<{ proposed: string }>) => this.onSelectAxis('y', e)}
       >
-        ${MACRO_TARGETS.map((t) => html`<en-select-option value=${t.param}>${t.label}</en-select-option>`)}
+        ${MACRO_TARGETS.map((t) => {
+          const off = getRigEffectBypass(s.rig, macroOwnerEffectId(t.param));
+          return html`<en-select-option value=${t.param}>${off ? `${t.label} (OFF)` : t.label}</en-select-option>`;
+        })}
       </en-select>
     `;
   }
