@@ -171,11 +171,12 @@ export class TdChainView extends LitElement {
       <section class="band" aria-label="Signal chain routing">
         <div class="section-bar">
           <h2 class="section-title">Signal Chain (${rig.chainOrder.length} Slots · Drag or Arrows)</h2>
-          <div class="template-actions">
+          <div id="chain-templates" class="template-actions">
             <en-button-group size="small" joined label="Signal chain routing templates">
               ${CHAIN_TEMPLATES.map(
                 (tpl) => html`
                   <en-button
+                    id=${`tpl-${tpl.id}`}
                     size="inherit"
                     variant="secondary"
                     @click=${() => rigStore.applyChainTemplate(tpl.order, tpl.label)}
@@ -185,7 +186,7 @@ export class TdChainView extends LitElement {
             </en-button-group>
           </div>
         </div>
-        <div class="chain-grid">
+        <div id="chain-grid" class="chain-grid">
           ${rig.chainOrder.map((id, idx) => {
             const bypassed = getRigEffectBypass(rig, id);
             const isSelected = selected === id;
@@ -217,6 +218,7 @@ export class TdChainView extends LitElement {
                 </button>
                 <div class="slot-actions">
                   <en-toggle-button
+                    id=${`slot-pwr-${id}`}
                     size="small"
                     class=${bypassed ? 'state-off' : 'state-on'}
                     variant="secondary"
@@ -230,6 +232,7 @@ export class TdChainView extends LitElement {
 
                   <en-button-group size="small" joined label=${`Reorder ${EFFECT_NAMES[id]}`}>
                     <en-button
+                      id=${`slot-prev-${id}`}
                       size="inherit"
                       variant="secondary"
                       icon-only
@@ -240,6 +243,7 @@ export class TdChainView extends LitElement {
                       <span slot="label">Move ${EFFECT_NAMES[id]} earlier</span>
                     </en-button>
                     <en-button
+                      id=${`slot-next-${id}`}
                       size="inherit"
                       variant="secondary"
                       icon-only
@@ -263,6 +267,28 @@ export class TdChainView extends LitElement {
         </div>
         <td-effect-panel .effectId=${selected} layout="editor"></td-effect-panel>
       </section>
+
+      ${CHAIN_TEMPLATES.map(
+        (tpl) => html`
+          <td-tooltip for=${`tpl-${tpl.id}`} warmup-group="chain-templates" arrow>
+            <span slot="content">${tpl.description}</span>
+          </td-tooltip>
+        `
+      )}
+      ${rig.chainOrder.map((id) => {
+        const bypassed = getRigEffectBypass(rig, id);
+        return html`
+          <td-tooltip for=${`slot-pwr-${id}`} warmup-group="chain-grid" arrow>
+            <span slot="content">${bypassed ? `Enable ${EFFECT_NAMES[id]}` : `Bypass ${EFFECT_NAMES[id]}`}</span>
+          </td-tooltip>
+          <td-tooltip for=${`slot-prev-${id}`} warmup-group="chain-grid" arrow>
+            <span slot="content">Move ${EFFECT_NAMES[id]} earlier in the signal chain</span>
+          </td-tooltip>
+          <td-tooltip for=${`slot-next-${id}`} warmup-group="chain-grid" arrow>
+            <span slot="content">Move ${EFFECT_NAMES[id]} later in the signal chain</span>
+          </td-tooltip>
+        `;
+      })}
     `;
   }
 }

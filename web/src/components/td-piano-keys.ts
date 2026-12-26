@@ -491,8 +491,9 @@ export class TdPianoKeys extends LitElement {
           <h3 class="keys-title">Keys</h3>
           <span class="keys-range">C${this.baseOctave}–B${topOctave}</span>
         </div>
-        <div class="keys-controls">
+        <div id="keys-controls" class="keys-controls">
           <en-toggle-button
+            id="btn-keys-hold"
             class="hold-btn ${this.holdMode ? 'state-freeze' : 'state-off'}"
             size="small"
             variant="secondary"
@@ -505,6 +506,7 @@ export class TdPianoKeys extends LitElement {
           >Hold</en-toggle-button>
           <en-button-group class="oct-group" size="small" joined label="Keyboard octave">
             <en-button
+              id="btn-oct-down"
               size="inherit"
               variant="secondary"
               aria-label="Octave down"
@@ -512,6 +514,7 @@ export class TdPianoKeys extends LitElement {
               @click=${() => this.shiftOctave(-1)}
             >−</en-button>
             <en-button
+              id="btn-oct-up"
               size="inherit"
               variant="secondary"
               aria-label="Octave up"
@@ -521,6 +524,16 @@ export class TdPianoKeys extends LitElement {
           </en-button-group>
         </div>
       </div>
+
+      <td-tooltip for="btn-keys-hold" warmup-group="keys-controls" arrow>
+        <span slot="content">Latch clicked notes on as a continuous drone or chord so both hands are free to tweak effects</span>
+      </td-tooltip>
+      <td-tooltip for="btn-oct-down" warmup-group="keys-controls" arrow>
+        <span slot="content">Shift keyboard range down one octave</span>
+      </td-tooltip>
+      <td-tooltip for="btn-oct-up" warmup-group="keys-controls" arrow>
+        <span slot="content">Shift keyboard range up one octave</span>
+      </td-tooltip>
 
       <div class="keys-scroll" aria-label="Scrollable two-octave keyboard">
         <div
@@ -581,17 +594,25 @@ export class TdPianoKeys extends LitElement {
               <span>${panicMute ? 'Panic muted' : `Muted (${outputGainDb.toFixed(0)} dB)`}</span>
               <span class="keys-hint-actions">
                 <button
+                  id="btn-keys-unmute"
                   type="button"
                   class="io-link is-action"
                   @click=${() => rigStore.unmuteMonitorSafe(-12)}
                 >Unmute -12 dB</button>
                 <button
+                  id="btn-keys-io"
                   type="button"
                   class="io-link"
                   @click=${() => rigStore.activeTab.set('io')}
                 >I/O</button>
               </span>
             </div>
+            <td-tooltip for="btn-keys-unmute" arrow>
+              <span slot="content">Raise output monitor to a safe -12 dB level so you can hear the keyboard</span>
+            </td-tooltip>
+            <td-tooltip for="btn-keys-io" arrow>
+              <span slot="content">Open I/O &amp; Remote tab for input source and monitor level controls</span>
+            </td-tooltip>
           `
         : html`<div class="keys-hint-quiet">${this.holdMode ? 'Hold active — tap keys to latch drone/chords' : `Scroll for 2nd oct · Hold latches drone · A–K plays`}</div>`}
     `;

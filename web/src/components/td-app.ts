@@ -582,7 +582,7 @@ export class TdApp extends LitElement {
     const monitorMuted = s.outputGainDb <= -50 || s.panicMute;
 
     return html`
-      <header class="command-bar">
+      <header id="cmd-bar" class="command-bar">
         <div class="brand">
           <img class="brand-mark" src=${`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="22" height="22" />
           <div class="brand-text">
@@ -626,6 +626,7 @@ export class TdApp extends LitElement {
         <div class="safety-block">
           <en-button-group size="small" joined label="Global signal controls">
             <en-toggle-button
+              id="btn-bypass"
               size="inherit"
               variant=${s.bypassAll ? 'primary' : 'secondary'}
               ?disabled=${!s.running}
@@ -636,12 +637,14 @@ export class TdApp extends LitElement {
               }}
             >Bypass</en-toggle-button>
             <en-button
+              id="btn-kill-wet"
               size="inherit"
               variant="secondary"
               ?disabled=${!s.running}
               @click=${() => rigStore.killWet()}
             >Kill Wet</en-button>
             <en-toggle-button
+              id="btn-mute"
               size="inherit"
               variant=${s.panicMute ? 'danger' : 'secondary'}
               ?disabled=${!s.running}
@@ -659,6 +662,7 @@ export class TdApp extends LitElement {
             ${s.status}
           </en-badge>
           <en-button
+            id="btn-palette"
             size="small"
             variant="secondary"
             aria-label="Open command palette (Command+K)"
@@ -668,12 +672,29 @@ export class TdApp extends LitElement {
             ⌘K
           </en-button>
           <en-button
+            id="btn-engine"
             size="small"
             variant=${s.running ? 'danger' : 'primary'}
             @click=${() => void rigStore.toggleEngine()}
           >${s.running ? 'Stop' : 'Start'}</en-button>
         </div>
       </header>
+
+      <td-tooltip for="btn-bypass" warmup-group="cmd-bar" arrow>
+        <span slot="content">Bypass all 13 effects and pass dry input straight through (B)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-kill-wet" warmup-group="cmd-bar" arrow>
+        <span slot="content">Flush all delay, reverb, and granular tails to silence without stopping the Looper (K)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-mute" warmup-group="cmd-bar" arrow>
+        <span slot="content">Emergency panic mute — silences all audio output immediately (M)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-palette" warmup-group="cmd-bar" arrow>
+        <span slot="content">Open Command Palette to search presets, effects, and actions (⌘K)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-engine" warmup-group="cmd-bar" arrow>
+        <span slot="content">${s.running ? 'Stop the WebAssembly DSP engine and release the microphone' : 'Start the WebAssembly DSP audio engine (requests microphone, or falls back to synth)'}</span>
+      </td-tooltip>
 
       ${s.alertOpen
         ? html`
@@ -696,6 +717,7 @@ export class TdApp extends LitElement {
                   ${monitorMuted
                     ? html`
                         <en-button
+                          id="btn-alert-unmute"
                           size="small"
                           variant="primary"
                           @click=${() => rigStore.unmuteMonitorSafe(-12)}
@@ -704,6 +726,13 @@ export class TdApp extends LitElement {
                     : nothing}
                 </div>
               </en-alert>
+              ${monitorMuted
+                ? html`
+                    <en-tooltip for="btn-alert-unmute" arrow>
+                      <span slot="content">Raise output monitor from -60 dB to a safe -12 dB headphone level</span>
+                    </en-tooltip>
+                  `
+                : nothing}
             </div>
           `
         : nothing}

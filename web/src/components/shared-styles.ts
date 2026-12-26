@@ -170,6 +170,23 @@ export const consoleStyles = css`
     --en-progress-size: 8px;
   }
 
+  en-tooltip,
+  td-tooltip {
+    position: absolute;
+    --en-overlay-background: #141d2b;
+    --en-overlay-color: #edf2f7;
+    --en-overlay-padding: 6px 9px;
+    --en-overlay-radius: 5px;
+  }
+
+  en-tooltip::part(surface),
+  td-tooltip::part(surface) {
+    max-inline-size: 245px;
+    border: 1px solid var(--en-color-boundary, #31415a);
+    font-size: 0.72rem;
+    line-height: 1.35;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

@@ -287,10 +287,11 @@ export class TdEffectPanel extends LitElement {
   private renderRecipes(recipes?: readonly EffectRecipe[]): TemplateResult | typeof nothing {
     if (!recipes || recipes.length === 0) return nothing;
     return html`
-      <div class="recipe-row" role="group" aria-label=${`${EFFECT_NAMES[this.effectId]} quick presets`}>
+      <div id="fx-recipes" class="recipe-row" role="group" aria-label=${`${EFFECT_NAMES[this.effectId]} quick presets`}>
         ${recipes.map(
           (rec) => html`
             <en-button
+              id=${`rec-${rec.id}`}
               size="small"
               variant="secondary"
               @click=${() => rigStore.applyEffectRecipe(this.effectId, rec)}
@@ -298,6 +299,13 @@ export class TdEffectPanel extends LitElement {
           `
         )}
       </div>
+      ${recipes.map(
+        (rec) => html`
+          <td-tooltip for=${`rec-${rec.id}`} warmup-group="fx-recipes" arrow>
+            <span slot="content">${rec.description}</span>
+          </td-tooltip>
+        `
+      )}
     `;
   }
 
@@ -435,8 +443,9 @@ export class TdEffectPanel extends LitElement {
       case 2:
         return html`
           ${this.renderRecipes(EFFECT_RECIPES[2])}
-          <div class="action-strip">
+          <div id="fx-actions" class="action-strip">
             <en-toggle-button
+              id="btn-trails"
               size="small"
               variant="secondary"
               .pressed=${rig.reverb.trails}
@@ -445,8 +454,14 @@ export class TdEffectPanel extends LitElement {
                 rigStore.mutateRig('reverbTrails', (r) => { r.reverb.trails = e.detail.proposed; }, e.detail.proposed);
               }}
             >Trails: ${rig.reverb.trails ? 'ON' : 'OFF'}</en-toggle-button>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.clearEffect(2)}>Clear</en-button>
+            <en-button id="btn-clear" size="small" variant="secondary" @click=${() => rigStore.clearEffect(2)}>Clear</en-button>
           </div>
+          <td-tooltip for="btn-trails" warmup-group="fx-actions" arrow>
+            <span slot="content">When ON, bypassing stops new input while existing reverb tails decay naturally instead of cutting off</span>
+          </td-tooltip>
+          <td-tooltip for="btn-clear" warmup-group="fx-actions" arrow>
+            <span slot="content">Immediately flush buffered reverb tails to silence</span>
+          </td-tooltip>
           ${this.renderSliders([
             {
               label: 'Decay',
@@ -512,8 +527,9 @@ export class TdEffectPanel extends LitElement {
           ${this.renderModeGroup('Granular mode', GRANULAR_MODES, rig.granular.mode, (i) => {
             rigStore.mutateRig('granularMode', (r) => { r.granular.mode = i; }, i);
           })}
-          <div class="action-strip">
+          <div id="fx-actions" class="action-strip">
             <en-toggle-button
+              id="btn-fx-freeze"
               size="small"
               class=${rig.granular.freeze ? 'state-freeze' : 'state-off'}
               variant="secondary"
@@ -524,6 +540,7 @@ export class TdEffectPanel extends LitElement {
               }}
             >${rig.granular.freeze ? 'FREEZE: LOCKED' : 'Freeze'}</en-toggle-button>
             <en-toggle-button
+              id="btn-trails"
               size="small"
               variant="secondary"
               .pressed=${rig.granular.trails}
@@ -532,8 +549,17 @@ export class TdEffectPanel extends LitElement {
                 rigStore.mutateRig('granularTrails', (r) => { r.granular.trails = e.detail.proposed; }, e.detail.proposed);
               }}
             >Trails: ${rig.granular.trails ? 'ON' : 'OFF'}</en-toggle-button>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.clearEffect(3)}>Clear</en-button>
+            <en-button id="btn-clear" size="small" variant="secondary" @click=${() => rigStore.clearEffect(3)}>Clear</en-button>
           </div>
+          <td-tooltip for="btn-fx-freeze" warmup-group="fx-actions" arrow>
+            <span slot="content">Lock the Granular buffer to sustain captured sound indefinitely as a drone (F)</span>
+          </td-tooltip>
+          <td-tooltip for="btn-trails" warmup-group="fx-actions" arrow>
+            <span slot="content">When ON, bypassing stops new input while active grains decay naturally; when OFF, silently buffers for Freeze</span>
+          </td-tooltip>
+          <td-tooltip for="btn-clear" warmup-group="fx-actions" arrow>
+            <span slot="content">Flush the granular ring buffer and unlock Freeze immediately</span>
+          </td-tooltip>
           ${this.renderSliders([
             {
               label: isPitchMode ? (rig.granular.mode === 6 ? 'Pitch Sweep' : 'Pitch Shift') : 'Delay Time',
@@ -750,9 +776,10 @@ export class TdEffectPanel extends LitElement {
       case 8:
         return html`
           ${this.renderTempoSync('delay', ['1/4', '1/8.', '1/8', '1/4T', '1/16'])}
-          <div class="action-strip">
-            <en-button size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('delay')}>Tap</en-button>
+          <div id="fx-actions" class="action-strip">
+            <en-button id="btn-tap" size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('delay')}>Tap</en-button>
             <en-toggle-button
+              id="btn-trails"
               size="small"
               variant="secondary"
               .pressed=${rig.delay.trails}
@@ -761,8 +788,17 @@ export class TdEffectPanel extends LitElement {
                 rigStore.mutateRig('delayTrails', (r) => { r.delay.trails = e.detail.proposed; }, e.detail.proposed);
               }}
             >Trails: ${rig.delay.trails ? 'ON' : 'OFF'}</en-toggle-button>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.clearEffect(8)}>Clear</en-button>
+            <en-button id="btn-clear" size="small" variant="secondary" @click=${() => rigStore.clearEffect(8)}>Clear</en-button>
           </div>
+          <td-tooltip for="btn-tap" warmup-group="fx-actions" arrow>
+            <span slot="content">Tap rhythmically to set master tempo and lock delay time to quarter notes (T)</span>
+          </td-tooltip>
+          <td-tooltip for="btn-trails" warmup-group="fx-actions" arrow>
+            <span slot="content">When ON, bypassing stops new input while existing echoes keep repeating until they decay</span>
+          </td-tooltip>
+          <td-tooltip for="btn-clear" warmup-group="fx-actions" arrow>
+            <span slot="content">Immediately flush buffered delay repeats to silence</span>
+          </td-tooltip>
           ${this.renderSliders([
             {
               label: 'Delay Time',
@@ -809,9 +845,10 @@ export class TdEffectPanel extends LitElement {
             rigStore.mutateRig('tapeHeadMode', (r) => { r.tapeDelay.headMode = i; }, i);
           }, true)}
           ${this.renderTempoSync('tape', ['1/4', '1/8.', '1/8', '1/4T'])}
-          <div class="action-strip">
-            <en-button size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('tape')}>Tap</en-button>
+          <div id="fx-actions" class="action-strip">
+            <en-button id="btn-tap" size="small" variant="primary" @click=${() => rigStore.tapMasterTempo('tape')}>Tap</en-button>
             <en-toggle-button
+              id="btn-trails"
               size="small"
               variant="secondary"
               .pressed=${rig.tapeDelay.trails}
@@ -820,8 +857,17 @@ export class TdEffectPanel extends LitElement {
                 rigStore.mutateRig('tapeTrails', (r) => { r.tapeDelay.trails = e.detail.proposed; }, e.detail.proposed);
               }}
             >Trails: ${rig.tapeDelay.trails ? 'ON' : 'OFF'}</en-toggle-button>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.clearEffect(9)}>Clear</en-button>
+            <en-button id="btn-clear" size="small" variant="secondary" @click=${() => rigStore.clearEffect(9)}>Clear</en-button>
           </div>
+          <td-tooltip for="btn-tap" warmup-group="fx-actions" arrow>
+            <span slot="content">Tap rhythmically to set master tempo and lock tape time to quarter notes (T)</span>
+          </td-tooltip>
+          <td-tooltip for="btn-trails" warmup-group="fx-actions" arrow>
+            <span slot="content">When ON, bypassing stops new input while existing tape repeats keep decaying naturally</span>
+          </td-tooltip>
+          <td-tooltip for="btn-clear" warmup-group="fx-actions" arrow>
+            <span slot="content">Immediately erase buffered tape delay repeats</span>
+          </td-tooltip>
           ${this.renderSliders([
             {
               label: 'Tape Time',
@@ -887,8 +933,9 @@ export class TdEffectPanel extends LitElement {
             rigStore.mutateRig('h9Mode', (r) => { r.spatialH9.mode = i; }, i);
           }, true)}
           ${isDualDelay ? this.renderTempoSync('h9', ['1/4', '1/8.', '1/8']) : nothing}
-          <div class="action-strip">
+          <div id="fx-actions" class="action-strip">
             <en-toggle-button
+              id="btn-trails"
               size="small"
               variant="secondary"
               .pressed=${rig.spatialH9.trails}
@@ -897,8 +944,14 @@ export class TdEffectPanel extends LitElement {
                 rigStore.mutateRig('h9Trails', (r) => { r.spatialH9.trails = e.detail.proposed; }, e.detail.proposed);
               }}
             >Trails: ${rig.spatialH9.trails ? 'ON' : 'OFF'}</en-toggle-button>
-            <en-button size="small" variant="secondary" @click=${() => rigStore.clearEffect(10)}>Clear</en-button>
+            <en-button id="btn-clear" size="small" variant="secondary" @click=${() => rigStore.clearEffect(10)}>Clear</en-button>
           </div>
+          <td-tooltip for="btn-trails" warmup-group="fx-actions" arrow>
+            <span slot="content">When ON, bypassing stops new input while existing Spatial H9 tails bloom and decay naturally</span>
+          </td-tooltip>
+          <td-tooltip for="btn-clear" warmup-group="fx-actions" arrow>
+            <span slot="content">Immediately flush Spatial H9 reverb and delay buffers to silence</span>
+          </td-tooltip>
           ${this.renderSliders([
             {
               label: sizeLabel,
@@ -961,8 +1014,9 @@ export class TdEffectPanel extends LitElement {
       case 11: {
         const tracks = this.looperMeters.snapshot;
         return html`
-          <div class="action-strip">
+          <div id="fx-actions" class="action-strip">
             <en-toggle-button
+              id="btn-loop-sync"
               size="small"
               variant="secondary"
               .pressed=${rig.looper.sync}
@@ -972,10 +1026,19 @@ export class TdEffectPanel extends LitElement {
               }}
             >Sync: ${rig.looper.sync ? 'ON' : 'FREE'}</en-toggle-button>
             <en-button-group size="small" joined label="Global looper actions">
-              <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('stop-all')}>Stop All</en-button>
-              <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('clear-all')}>Clear All</en-button>
+              <en-button id="btn-loop-stop-all" size="inherit" variant="secondary" @click=${() => rigStore.looperAction('stop-all')}>Stop All</en-button>
+              <en-button id="btn-loop-clear-all" size="inherit" variant="secondary" @click=${() => rigStore.looperAction('clear-all')}>Clear All</en-button>
             </en-button-group>
           </div>
+          <td-tooltip for="btn-loop-sync" warmup-group="fx-actions" arrow>
+            <span slot="content">Quantize Track 2 loop length to a multiple of Track 1 (FREE allows independent lengths)</span>
+          </td-tooltip>
+          <td-tooltip for="btn-loop-stop-all" warmup-group="fx-actions" arrow>
+            <span slot="content">Stop playback and recording on both tracks without erasing loops</span>
+          </td-tooltip>
+          <td-tooltip for="btn-loop-clear-all" warmup-group="fx-actions" arrow>
+            <span slot="content">Erase recorded audio from both looper tracks</span>
+          </td-tooltip>
           <div class="looper-tracks">
             ${([0, 1] as const).map((t) => {
               const lvl = t === 0 ? rig.looper.track0Level : rig.looper.track1Level;
@@ -989,6 +1052,14 @@ export class TdEffectPanel extends LitElement {
                 stateIdx === 0 ? 'Rec' : stateIdx === 1 ? 'Play' : stateIdx === 2 ? 'Dub' : 'Play';
               const nextActionVariant =
                 stateIdx === 1 ? 'danger' : stateIdx === 2 ? 'secondary' : 'primary';
+              const nextActionTip =
+                stateIdx === 0
+                  ? `Start recording a new loop on Track ${t + 1}`
+                  : stateIdx === 1
+                    ? `Finish recording and switch Track ${t + 1} to playback`
+                    : stateIdx === 2
+                      ? `Start overdubbing a new layer onto Track ${t + 1}`
+                      : `Resume playback on Track ${t + 1}`;
               return html`
                 <div class="looper-track">
                   <div class="looper-head">
@@ -1001,14 +1072,15 @@ export class TdEffectPanel extends LitElement {
                     max="1"
                     .value=${Math.max(0, Math.min(1, tr?.progress ?? 0))}
                   ></en-progress-bar>
-                  <div class="action-strip">
+                  <div id=${`loop-t${t}`} class="action-strip">
                     <en-button-group size="small" joined label=${`Track ${t + 1} transport`}>
-                      <en-button size="inherit" variant=${nextActionVariant} @click=${() => rigStore.looperAction('trigger', t)}>${nextActionLabel}</en-button>
-                      <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('stop', t)}>Stop</en-button>
-                      <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('undo', t)}>Undo</en-button>
-                      <en-button size="inherit" variant="secondary" @click=${() => rigStore.looperAction('clear', t)}>Clear</en-button>
+                      <en-button id=${`btn-t${t}-trig`} size="inherit" variant=${nextActionVariant} @click=${() => rigStore.looperAction('trigger', t)}>${nextActionLabel}</en-button>
+                      <en-button id=${`btn-t${t}-stop`} size="inherit" variant="secondary" @click=${() => rigStore.looperAction('stop', t)}>Stop</en-button>
+                      <en-button id=${`btn-t${t}-undo`} size="inherit" variant="secondary" @click=${() => rigStore.looperAction('undo', t)}>Undo</en-button>
+                      <en-button id=${`btn-t${t}-clear`} size="inherit" variant="secondary" @click=${() => rigStore.looperAction('clear', t)}>Clear</en-button>
                     </en-button-group>
                     <en-toggle-button
+                      id=${`btn-t${t}-rev`}
                       size="small"
                       variant="secondary"
                       .pressed=${rev}
@@ -1022,6 +1094,7 @@ export class TdEffectPanel extends LitElement {
                       }}
                     >Rev</en-toggle-button>
                     <en-toggle-button
+                      id=${`btn-t${t}-half`}
                       size="small"
                       variant="secondary"
                       .pressed=${half}
@@ -1035,6 +1108,24 @@ export class TdEffectPanel extends LitElement {
                       }}
                     >0.5×</en-toggle-button>
                   </div>
+                  <td-tooltip for=${`btn-t${t}-trig`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">${nextActionTip}</span>
+                  </td-tooltip>
+                  <td-tooltip for=${`btn-t${t}-stop`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">Stop Track ${t + 1} without erasing its recorded loop</span>
+                  </td-tooltip>
+                  <td-tooltip for=${`btn-t${t}-undo`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">Undo the last overdub layer recorded on Track ${t + 1}</span>
+                  </td-tooltip>
+                  <td-tooltip for=${`btn-t${t}-clear`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">Erase all recorded audio from Track ${t + 1}</span>
+                  </td-tooltip>
+                  <td-tooltip for=${`btn-t${t}-rev`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">Play Track ${t + 1} backwards in reverse</span>
+                  </td-tooltip>
+                  <td-tooltip for=${`btn-t${t}-half`} warmup-group=${`loop-t${t}`} arrow>
+                    <span slot="content">Play Track ${t + 1} at half speed (one octave lower)</span>
+                  </td-tooltip>
                   ${this.renderSliders([
                     {
                       label: `Track ${t + 1} Level`,
@@ -1129,36 +1220,51 @@ export class TdEffectPanel extends LitElement {
     if (this.bypassed !== bypassed) {
       this.bypassed = bypassed;
     }
+    const name = EFFECT_NAMES[this.effectId];
+    const hasTrails =
+      this.effectId === 2 ||
+      this.effectId === 3 ||
+      this.effectId === 8 ||
+      this.effectId === 9 ||
+      this.effectId === 10;
+    const powerTip = bypassed
+      ? `Enable ${name} in the signal chain`
+      : hasTrails
+        ? `Bypass ${name} (new input stops; existing tails decay naturally while Trails is ON)`
+        : `Bypass ${name}`;
 
     return html`
       <div class="head">
         <div class="title-wrap">
           <span class="status-dot" aria-hidden="true"></span>
-          <span class="title">${EFFECT_NAMES[this.effectId]}</span>
+          <span class="title">${name}</span>
         </div>
-        <div class="head-actions">
+        <div id="fx-head" class="head-actions">
           <en-button
+            id="btn-reset"
             size="small"
             variant="secondary"
             icon-only
             @click=${() => rigStore.resetEffect(this.effectId)}
           >
             <en-icon slot="prefix" name="undo"></en-icon>
-            <span slot="label">Reset ${EFFECT_NAMES[this.effectId]} to defaults</span>
+            <span slot="label">Reset ${name} to defaults</span>
           </en-button>
           ${this.allowMinimize && !bypassed
             ? html`<en-button
+                id="btn-min"
                 size="small"
                 variant="secondary"
-                aria-label=${`Minimize ${EFFECT_NAMES[this.effectId]}`}
+                aria-label=${`Minimize ${name}`}
                 @click=${() => rigStore.toggleMinimize(this.effectId)}
               >Min</en-button>`
             : nothing}
           <en-toggle-button
+            id="btn-power"
             size="small"
             class=${bypassed ? 'state-off' : 'state-on'}
             variant="secondary"
-            aria-label=${`${bypassed ? 'Enable' : 'Bypass'} ${EFFECT_NAMES[this.effectId]}`}
+            aria-label=${`${bypassed ? 'Enable' : 'Bypass'} ${name}`}
             .pressed=${!bypassed}
             @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
               if (e.target !== e.currentTarget) return;
@@ -1168,6 +1274,20 @@ export class TdEffectPanel extends LitElement {
         </div>
       </div>
       <div class="body">${this.renderBody(rig)}</div>
+
+      <td-tooltip for="btn-reset" warmup-group="fx-head" arrow>
+        <span slot="content">Reset ${name} parameters back to musical defaults</span>
+      </td-tooltip>
+      ${this.allowMinimize && !bypassed
+        ? html`
+            <td-tooltip for="btn-min" warmup-group="fx-head" arrow>
+              <span slot="content">Minimize panel from the rack while keeping ${name} active</span>
+            </td-tooltip>
+          `
+        : nothing}
+      <td-tooltip for="btn-power" warmup-group="fx-head" arrow>
+        <span slot="content">${powerTip}</span>
+      </td-tooltip>
     `;
   }
 }

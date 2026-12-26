@@ -23,3 +23,4 @@ import '@en-reve/elements/define/toast.js';
 import '@en-reve/elements/define/toast-region.js';
 import '@en-reve/elements/define/toggle-button.js';
 import '@en-reve/elements/define/toggle-group.js';
+import '@en-reve/elements/define/tooltip.js';

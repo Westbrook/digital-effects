@@ -183,9 +183,10 @@ export class TdIoView extends LitElement {
           ></en-switch>
         </div>
         <div class="band-body">
-          <div class="inline-row">
+          <div id="cond-presets" class="inline-row">
             <en-button-group size="small" joined label="Input conditioning presets">
               <en-button
+                id="cond-live"
                 size="inherit"
                 variant="secondary"
                 @click=${() =>
@@ -197,6 +198,7 @@ export class TdIoView extends LitElement {
                   })}
               >Trombone Live</en-button>
               <en-button
+                id="cond-soft"
                 size="inherit"
                 variant="secondary"
                 @click=${() =>
@@ -208,6 +210,7 @@ export class TdIoView extends LitElement {
                   })}
               >Soft Mic (+8 dB)</en-button>
               <en-button
+                id="cond-clean"
                 size="inherit"
                 variant="secondary"
                 @click=${() =>
@@ -298,6 +301,7 @@ export class TdIoView extends LitElement {
         <div class="section-bar">
           <h2 class="section-title">CoreAudio &amp; Latency</h2>
           <en-button
+            id="btn-loopback"
             size="small"
             variant="secondary"
             ?disabled=${!s.running}
@@ -347,7 +351,7 @@ export class TdIoView extends LitElement {
             Run <code>npm run remote</code> inside <code>web/</code> on your host computer, then open the LAN URL below on your phone (same Wi-Fi).
           </p>
           <div class="inline-row">
-            <en-button size="small" variant="primary" @click=${() => rigStore.connectRemote()}>
+            <en-button id="btn-remote" size="small" variant="primary" @click=${() => rigStore.connectRemote()}>
               Connect Bridge
             </en-button>
           </div>
@@ -359,6 +363,22 @@ export class TdIoView extends LitElement {
           </div>
         </div>
       </section>
+
+      <en-tooltip for="cond-live" warmup-group="cond-presets" arrow>
+        <span slot="content">0 dB trim, 55 Hz sub-cut HPF, noise gate ON (-52 dB) for live trombone mics</span>
+      </en-tooltip>
+      <en-tooltip for="cond-soft" warmup-group="cond-presets" arrow>
+        <span slot="content">+8 dB trim, 65 Hz HPF, gentle gate (-60 dB) for quiet or distant microphones</span>
+      </en-tooltip>
+      <en-tooltip for="cond-clean" warmup-group="cond-presets" arrow>
+        <span slot="content">0 dB trim, 30 Hz HPF, noise gate OFF for built-in piano keys or dry audio files</span>
+      </en-tooltip>
+      <en-tooltip for="btn-loopback" arrow>
+        <span slot="content">Emit a short test click to measure real hardware audio round-trip latency</span>
+      </en-tooltip>
+      <en-tooltip for="btn-remote" arrow>
+        <span slot="content">Connect to the local Node WebSocket bridge on port 5174 for phone control</span>
+      </en-tooltip>
     `;
   }
 }

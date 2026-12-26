@@ -1,7 +1,7 @@
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
 import { LitElement, css, html } from 'lit';
 import { customElement } from 'lit/decorators.js';
-import { EFFECT_SHORT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
+import { EFFECT_NAMES, EFFECT_SHORT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-effect-panel';
 import './td-piano-keys';
@@ -279,6 +279,7 @@ export class TdPerformView extends LitElement {
     const s = this.state.snapshot;
     const rig = rigStore.activeRig;
     const total = rig.chainOrder.length;
+    const trailingIds = new Set([2, 3, 8, 9, 10]);
 
     return html`
       <div class="main-col">
@@ -286,9 +287,10 @@ export class TdPerformView extends LitElement {
         <section class="band" aria-label="Preset bank">
           <div class="section-bar">
             <h2 class="section-title">Presets (${s.presets.length})</h2>
-            <div class="bar-actions">
+            <div id="preset-actions" class="bar-actions">
               <en-button-group size="small" joined label="Edit history">
                 <en-button
+                  id="btn-undo"
                   size="inherit"
                   variant="secondary"
                   icon-only
@@ -299,6 +301,7 @@ export class TdPerformView extends LitElement {
                   <span slot="label">Undo last edit</span>
                 </en-button>
                 <en-button
+                  id="btn-redo"
                   size="inherit"
                   variant="secondary"
                   icon-only
@@ -312,6 +315,7 @@ export class TdPerformView extends LitElement {
 
               <en-button-group size="small" joined label="Snapshot compare and save">
                 <en-toggle-button
+                  id="btn-ab"
                   size="inherit"
                   class=${s.abSlot === 'B' ? 'state-min' : 'state-off'}
                   variant="secondary"
@@ -323,12 +327,14 @@ export class TdPerformView extends LitElement {
                   }}
                 >A/B · ${s.abSlot}</en-toggle-button>
                 <en-button
+                  id="btn-revert"
                   size="inherit"
                   variant="secondary"
                   ?disabled=${!s.dirty}
                   @click=${() => rigStore.revertPreset()}
                 >Revert</en-button>
                 <en-button
+                  id="btn-save"
                   size="inherit"
                   variant=${s.dirty ? 'primary' : 'secondary'}
                   @click=${() => rigStore.saveActivePreset()}
@@ -363,6 +369,7 @@ export class TdPerformView extends LitElement {
               Signal Chain · ${s.activeIds.length}/${total} Active
             </h2>
             <en-toggle-button
+              id="btn-show-all"
               size="small"
               variant="secondary"
               .pressed=${s.showAll}
@@ -372,22 +379,23 @@ export class TdPerformView extends LitElement {
               }}
             >${s.showAll ? 'Active Only' : `Show All ${total}`}</en-toggle-button>
           </div>
-          <div class="dock-strip">
+          <div id="dock-strip" class="dock-strip">
             ${rig.chainOrder.map((id) => {
               const bypassed = getRigEffectBypass(rig, id);
               const isMin = s.minimized.has(id);
               const stateCls = !bypassed ? (isMin ? 'state-min' : 'state-on') : 'state-off';
               return html`
                 <en-toggle-button
+                  id=${`dock-fx-${id}`}
                   class="dock-chip ${stateCls}"
                   size="small"
                   variant="secondary"
                   .pressed=${!bypassed}
                   aria-label=${bypassed
-                    ? `Enable ${EFFECT_SHORT_NAMES[id]}`
+                    ? `Enable ${EFFECT_NAMES[id]}`
                     : isMin
-                      ? `Expand ${EFFECT_SHORT_NAMES[id]}`
-                      : `Bypass ${EFFECT_SHORT_NAMES[id]}`}
+                      ? `Expand ${EFFECT_NAMES[id]}`
+                      : `Bypass ${EFFECT_NAMES[id]}`}
                   @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
                     if (e.target !== e.currentTarget) return;
                     if (!bypassed && isMin) {
@@ -439,8 +447,9 @@ export class TdPerformView extends LitElement {
             </en-badge>
           </div>
           <div class="perf-body">
-            <div class="perf-top-row">
+            <div id="perf-top" class="perf-top-row">
               <en-toggle-button
+                id="btn-freeze"
                 class="freeze-btn ${s.freeze ? 'state-freeze' : 'state-off'}"
                 size="small"
                 variant="secondary"
@@ -452,12 +461,14 @@ export class TdPerformView extends LitElement {
               >${s.freeze ? 'FREEZE ON' : 'Freeze'}</en-toggle-button>
               <en-button-group class="tempo-group" size="small" joined label="Master tempo">
                 <en-button
+                  id="btn-bpm-down"
                   size="inherit"
                   variant="secondary"
                   aria-label="Decrease tempo by 5 BPM"
                   @click=${() => rigStore.setTempoBpm(s.bpm - 5)}
                 >−</en-button>
                 <en-button
+                  id="btn-bpm-tap"
                   class="tempo-tap"
                   size="inherit"
                   variant="secondary"
@@ -465,6 +476,7 @@ export class TdPerformView extends LitElement {
                   @click=${() => rigStore.tapMasterTempo()}
                 >${s.bpm} BPM</en-button>
                 <en-button
+                  id="btn-bpm-up"
                   size="inherit"
                   variant="secondary"
                   aria-label="Increase tempo by 5 BPM"
@@ -477,6 +489,53 @@ export class TdPerformView extends LitElement {
           </div>
         </div>
       </aside>
+
+      <td-tooltip for="btn-undo" warmup-group="preset-actions" arrow>
+        <span slot="content">Undo last parameter or routing edit (⌘Z)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-redo" warmup-group="preset-actions" arrow>
+        <span slot="content">Redo previously undone edit (⇧⌘Z)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-ab" warmup-group="preset-actions" arrow>
+        <span slot="content">Switch between Snapshot A and Snapshot B to compare live edits against the saved sound</span>
+      </td-tooltip>
+      <td-tooltip for="btn-revert" warmup-group="preset-actions" arrow>
+        <span slot="content">Discard unsaved edits and restore the active preset</span>
+      </td-tooltip>
+      <td-tooltip for="btn-save" warmup-group="preset-actions" arrow>
+        <span slot="content">Overwrite the active preset slot in browser storage with your current rig</span>
+      </td-tooltip>
+      <td-tooltip for="btn-show-all" arrow>
+        <span slot="content">Toggle between showing only active effects or all ${total} modules in the rack</span>
+      </td-tooltip>
+      ${rig.chainOrder.map((id) => {
+        const bypassed = getRigEffectBypass(rig, id);
+        const isMin = s.minimized.has(id);
+        const tip = bypassed
+          ? `Enable ${EFFECT_NAMES[id]} in the signal chain`
+          : isMin
+            ? `Expand minimized ${EFFECT_NAMES[id]} panel in the rack`
+            : trailingIds.has(id)
+              ? `Bypass ${EFFECT_NAMES[id]} (new input stops; trails play out when Trails is ON)`
+              : `Bypass ${EFFECT_NAMES[id]}`;
+        return html`
+          <td-tooltip for=${`dock-fx-${id}`} warmup-group="dock-strip" arrow>
+            <span slot="content">${tip}</span>
+          </td-tooltip>
+        `;
+      })}
+      <td-tooltip for="btn-freeze" warmup-group="perf-top" arrow>
+        <span slot="content">Lock the Granular buffer to sustain captured sound as a continuous drone (F)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-bpm-down" warmup-group="perf-top" arrow>
+        <span slot="content">Decrease master tempo by 5 BPM (updates all tempo-synced effects)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-bpm-tap" warmup-group="perf-top" arrow>
+        <span slot="content">Tap repeatedly to set master tempo for synced delays and modulation (T)</span>
+      </td-tooltip>
+      <td-tooltip for="btn-bpm-up" warmup-group="perf-top" arrow>
+        <span slot="content">Increase master tempo by 5 BPM (updates all tempo-synced effects)</span>
+      </td-tooltip>
     `;
   }
 }

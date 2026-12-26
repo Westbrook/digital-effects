@@ -2,6 +2,7 @@ import '@en-reve/tokens/default.css';
 import './styles/bridge-theme.css';
 import './style.css';
 import './en-reve';
+import './components/td-tooltip';
 import './components/td-app';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

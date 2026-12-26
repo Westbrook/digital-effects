@@ -25,6 +25,7 @@ export function subdivisionToHz(bpm: number, sub: NoteSubdivision, minHz = 0.1, 
 export interface EffectRecipe {
   id: string;
   label: string;
+  description: string;
   apply: (rig: RigPreset) => void;
 }
 
@@ -39,6 +40,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'gentle',
       label: 'Gentle',
+      description: 'Light leveling (28% sustain, 22 ms attack) that preserves brass dynamics',
       apply: (r) => {
         r.compressor.sustain = 0.28;
         r.compressor.attackMs = 22;
@@ -49,6 +51,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'punch',
       label: 'Punch',
+      description: 'Tight horn presence with medium attack (18 ms) and +3 dB makeup',
       apply: (r) => {
         r.compressor.sustain = 0.52;
         r.compressor.attackMs = 18;
@@ -59,6 +62,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'squash',
       label: 'Squash',
+      description: 'Heavy limiting (82% sustain, fast 5 ms attack) for synth-like evenness',
       apply: (r) => {
         r.compressor.sustain = 0.82;
         r.compressor.attackMs = 5;
@@ -69,6 +73,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'parallel',
       label: 'Parallel',
+      description: 'Heavy compression blended 42% wet underneath your natural dry attack',
       apply: (r) => {
         r.compressor.sustain = 0.78;
         r.compressor.attackMs = 6;
@@ -83,6 +88,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'flat',
       label: 'Flat',
+      description: 'Reset all 4 parametric bands to 0 dB flat response',
       apply: (r) => {
         r.parametricEq.bands = [
           { freqHz: 110, gainDb: 0, q: 0.75 },
@@ -95,6 +101,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'warm-horn',
       label: 'Warm',
+      description: 'Boost low warmth (+3 dB), dip boxiness, and tame harsh bell highs',
       apply: (r) => {
         r.parametricEq.bands = [
           { freqHz: 130, gainDb: 3.0, q: 0.75 },
@@ -107,6 +114,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'cut-mix',
       label: 'Cut Mix',
+      description: 'Trim low mud and boost 1.9 kHz presence to cut through a loud band',
       apply: (r) => {
         r.parametricEq.bands = [
           { freqHz: 100, gainDb: -2.0, q: 0.8 },
@@ -119,6 +127,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'radio',
       label: 'Radio',
+      description: 'Steep low and high cuts with mid-band hump for lo-fi megaphone tone',
       apply: (r) => {
         r.parametricEq.bands = [
           { freqHz: 260, gainDb: -11.0, q: 0.9 },
@@ -135,6 +144,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'edge',
       label: 'Edge',
+      description: 'Subtle tube warmth (Warm OD, 28% drive) for subtle harmonic sheen',
       apply: (r) => {
         r.driveSynth.mode = 0;
         r.driveSynth.drive = 0.28;
@@ -145,6 +155,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'grit',
       label: 'Grit',
+      description: 'Saturated brass overdrive (Warm OD, 62% drive) with warm 2.8 kHz roll-off',
       apply: (r) => {
         r.driveSynth.mode = 0;
         r.driveSynth.drive = 0.62;
@@ -155,6 +166,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'fuzz',
       label: 'Fuzz',
+      description: 'Thick Brass Fuzz (72% drive) for aggressive solo sustain',
       apply: (r) => {
         r.driveSynth.mode = 1;
         r.driveSynth.drive = 0.72;
@@ -165,6 +177,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'synth-bass',
       label: 'Synth',
+      description: 'Square-wave synth clipping filtered at 1.85 kHz for funk bass lines',
       apply: (r) => {
         r.driveSynth.mode = 2;
         r.driveSynth.drive = 0.58;
@@ -179,6 +192,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'cloud',
       label: 'Cloud',
+      description: 'Dense ambient delay grains (Delay + Density) for lush pad washes',
       apply: (r) => {
         r.granular.mode = 0;
         r.granular.delayPitch = 0.34;
@@ -191,6 +205,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'reverse',
       label: 'Reverse',
+      description: '88% reverse-playback grains for swelling backwards phrases',
       apply: (r) => {
         r.granular.mode = 2;
         r.granular.delayPitch = 0.24;
@@ -203,6 +218,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'shimmer',
       label: 'Shimmer',
+      description: 'Octave-up (+12 st) dense pitch grains for crystalline harmonic halos',
       apply: (r) => {
         r.granular.mode = 7;
         r.granular.delayPitch = 1.0;
@@ -215,6 +231,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'stutter',
       label: 'Chop',
+      description: 'Scattered short slices with envelope Auto-Freeze for rhythmic glitch stutters',
       apply: (r) => {
         r.granular.mode = 4;
         r.granular.delayPitch = 0.14;
@@ -231,6 +248,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'room',
       label: 'Room',
+      description: 'Short, intimate studio room (32% decay, 8 ms pre-delay) for dry realism',
       apply: (r) => {
         r.reverb.decay = 0.32;
         r.reverb.damping = 0.55;
@@ -242,6 +260,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'plate',
       label: 'Plate',
+      description: 'Bright, dense studio plate reverb (58% decay, low damping)',
       apply: (r) => {
         r.reverb.decay = 0.58;
         r.reverb.damping = 0.25;
@@ -253,6 +272,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'hall',
       label: 'Hall',
+      description: 'Balanced concert hall (72% decay, 28 ms pre-delay) for classic horn space',
       apply: (r) => {
         r.reverb.decay = 0.72;
         r.reverb.damping = 0.4;
@@ -264,6 +284,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'cathedral',
       label: 'Cathedral',
+      description: 'Huge modulated cavern (92% decay, 45 ms pre-delay) for ambient swells',
       apply: (r) => {
         r.reverb.decay = 0.92;
         r.reverb.damping = 0.3;
@@ -279,6 +300,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'shimmer',
       label: 'Air Shimmer',
+      description: 'Octave + fifth pitch-shifted reverb tank for ethereal ascending tails',
       apply: (r) => {
         r.spatialH9.mode = 0;
         r.spatialH9.size = 0.68;
@@ -292,6 +314,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'blackhole',
       label: 'Blackhole',
+      description: 'Massive gravity-bloom reverb with sub-octave swell feedback',
       apply: (r) => {
         r.spatialH9.mode = 1;
         r.spatialH9.size = 0.82;
@@ -305,6 +328,7 @@ export const EFFECT_RECIPES: Partial<Record<EffectIdNum, readonly EffectRecipe[]
     {
       id: 'pitch-echo',
       label: 'Pitch Echo',
+      description: 'Dual cross-coupled pitch-shifted delays (octave & fifth) with tap modulation',
       apply: (r) => {
         r.spatialH9.mode = 2;
         r.spatialH9.size = 0.38;
@@ -329,28 +353,29 @@ export const RING_FREQ_SNAPS = [
 ] as const;
 
 /** 1-click signal-chain routing topologies. */
-export const CHAIN_TEMPLATES: readonly { id: string; label: string; order: ChainOrder13 }[] = [
+export const CHAIN_TEMPLATES: readonly { id: string; label: string; description: string; order: ChainOrder13 }[] = [
   {
     id: 'default',
     label: 'Standard Brass',
+    description: 'Dynamics & EQ → Pitch/Drive/Mod → Delays/Granular → Reverb/H9 → Looper',
     order: [...DEFAULT_CHAIN_ORDER],
   },
   {
     id: 'ambient-preverb',
     label: 'Ambient Pre-Verb',
-    // Reverb & H9 feed into Drive/Mod/Delay for shoegaze wash
+    description: 'Places Reverb & H9 before Drive and Delays for dense shoegaze washes',
     order: [4, 5, 12, 0, 2, 10, 6, 1, 7, 8, 9, 3, 11],
   },
   {
     id: 'synth-front',
     label: 'Synth Front-End',
-    // Pitch + Drive + Ring upfront before EQ/Comp sculpting
+    description: 'Routes Pitch, Drive, and Ring Mod first for raw synth tracking before EQ & Comp',
     order: [0, 6, 1, 4, 5, 12, 7, 8, 9, 3, 2, 10, 11],
   },
   {
     id: 'post-looper',
     label: 'Post-Looper FX',
-    // Capture clean horn loops, then mangle playback with Granular/Tape/H9
+    description: 'Captures clean horn loops early, then processes loop playback through Granular, Tape & H9',
     order: [4, 5, 12, 0, 6, 11, 1, 7, 8, 9, 3, 2, 10],
   },
 ];

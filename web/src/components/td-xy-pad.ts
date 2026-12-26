@@ -249,6 +249,7 @@ export class TdXyPad extends LitElement {
           </div>
         </div>
         <en-button
+          id="btn-xy-auto"
           class="automap-btn"
           size="small"
           variant="secondary"
@@ -256,6 +257,9 @@ export class TdXyPad extends LitElement {
           @click=${() => rigStore.autoMapXyToActiveEffect()}
         >Auto</en-button>
       </div>
+      <en-tooltip for="btn-xy-auto" arrow>
+        <span slot="content">Automatically assign X and Y axes to the primary active expressive effect</span>
+      </en-tooltip>
 
       <en-select
         size="small"
