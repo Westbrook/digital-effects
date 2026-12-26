@@ -89,6 +89,13 @@ impl Coeffs {
         Self::normalized((1.0 + c) * 0.5, -(1.0 + c), (1.0 + c) * 0.5, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
     }
 
+    pub fn notch(sr: f32, freq: f32, q: f32) -> Self {
+        let w0 = 2.0 * PI * Self::clamp_freq(freq, sr) / sr;
+        let (s, c) = (w0.sin(), w0.cos());
+        let alpha = s / (2.0 * q.max(0.05));
+        Self::normalized(1.0, -2.0 * c, 1.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+    }
+
     /// Magnitude response in linear gain at `freq` Hz.
     pub fn magnitude(&self, sr: f32, freq: f32) -> f32 {
         let w = 2.0 * PI * freq / sr;

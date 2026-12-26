@@ -12,10 +12,10 @@ const P_HIGH: u8 = 2;
 const P_VOICING: u8 = 3;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("eqLowDb", P_LOW, -12.0, 12.0, 0.0),
-    ParamSpec::float("eqMidDb", P_MID, -12.0, 12.0, 0.0),
-    ParamSpec::float("eqHighDb", P_HIGH, -12.0, 12.0, 0.0),
-    ParamSpec::choice("eqVoicing", P_VOICING, 3, 0),
+    ParamSpec::float("eqLowDb", P_LOW, -12.0, 12.0, 0.0).ui("Low (130 Hz)", "dB", 0.5),
+    ParamSpec::float("eqMidDb", P_MID, -12.0, 12.0, 0.0).ui("Mid (850 Hz)", "dB", 0.5),
+    ParamSpec::float("eqHighDb", P_HIGH, -12.0, 12.0, 0.0).ui("High (3.5 kHz)", "dB", 0.5),
+    ParamSpec::choice("eqVoicing", P_VOICING, 3, 0).choices("EQ voicing", &["Flat", "Warm Horn", "Presence", "Sub-Scoop"]),
 ];
 
 const LOW_HZ: f32 = 130.0;

@@ -525,15 +525,15 @@ export class TdPianoKeys extends LitElement {
         </div>
       </div>
 
-      <td-tooltip for="btn-keys-hold" warmup-group="keys-controls" arrow>
+      <en-tooltip for="btn-keys-hold" warmup-group="keys-controls" arrow>
         <span slot="content">Latch clicked notes on as a continuous drone or chord so both hands are free to tweak effects</span>
-      </td-tooltip>
-      <td-tooltip for="btn-oct-down" warmup-group="keys-controls" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-oct-down" warmup-group="keys-controls" arrow>
         <span slot="content">Shift keyboard range down one octave</span>
-      </td-tooltip>
-      <td-tooltip for="btn-oct-up" warmup-group="keys-controls" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-oct-up" warmup-group="keys-controls" arrow>
         <span slot="content">Shift keyboard range up one octave</span>
-      </td-tooltip>
+      </en-tooltip>
 
       <div class="keys-scroll" aria-label="Scrollable two-octave keyboard">
         <div
@@ -607,12 +607,12 @@ export class TdPianoKeys extends LitElement {
                 >I/O</button>
               </span>
             </div>
-            <td-tooltip for="btn-keys-unmute" arrow>
+            <en-tooltip for="btn-keys-unmute" arrow>
               <span slot="content">Raise output monitor to a safe -12 dB level so you can hear the keyboard</span>
-            </td-tooltip>
-            <td-tooltip for="btn-keys-io" arrow>
+            </en-tooltip>
+            <en-tooltip for="btn-keys-io" arrow>
               <span slot="content">Open I/O &amp; Remote tab for input source and monitor level controls</span>
-            </td-tooltip>
+            </en-tooltip>
           `
         : html`<div class="keys-hint-quiet">${this.holdMode ? 'Hold active — tap keys to latch drone/chords' : `Scroll for 2nd oct · Hold latches drone · A–K plays`}</div>`}
     `;

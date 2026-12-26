@@ -20,12 +20,12 @@ const P_BLEND: u8 = 4;
 const P_TRAILS: u8 = 5;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("reverbDecay", P_DECAY, 0.0, 1.0, 0.65),
-    ParamSpec::float("reverbDamping", P_DAMPING, 0.0, 1.0, 0.40),
-    ParamSpec::float("reverbPreDelayMs", P_PREDELAY, 0.0, 120.0, 18.0),
-    ParamSpec::float("reverbModDepth", P_MOD, 0.0, 1.0, 0.20),
-    ParamSpec::float("reverbBlend", P_BLEND, 0.0, 1.0, 0.30),
-    ParamSpec::boolean("reverbTrails", P_TRAILS, true),
+    ParamSpec::float("reverbDecay", P_DECAY, 0.0, 1.0, 0.65).ui("Decay", "%", 0.01),
+    ParamSpec::float("reverbDamping", P_DAMPING, 0.0, 1.0, 0.40).ui("HF Damping", "%", 0.01),
+    ParamSpec::float("reverbPreDelayMs", P_PREDELAY, 0.0, 120.0, 18.0).ui("Pre-Delay", "ms", 1.0),
+    ParamSpec::float("reverbModDepth", P_MOD, 0.0, 1.0, 0.20).ui("Hall Mod", "%", 0.01),
+    ParamSpec::float("reverbBlend", P_BLEND, 0.0, 1.0, 0.30).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::boolean("reverbTrails", P_TRAILS, true).label("Trails"),
 ];
 
 /// Line lengths (samples @ 48 kHz): mutually prime-ish, 21–60 ms.

@@ -26,13 +26,13 @@ const P_BLEND: u8 = 5;
 const P_TRAILS: u8 = 6;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::choice("tapeHeadMode", P_HEAD, 2, 0),
-    ParamSpec::float("tapeTimeMs", P_TIME, 60.0, 1_500.0, 380.0),
-    ParamSpec::float("tapeRepeats", P_REPEATS, 0.0, 0.96, 0.48),
-    ParamSpec::float("tapeWowFlutter", P_WOW, 0.0, 1.0, 0.30),
-    ParamSpec::float("tapeAge", P_AGE, 0.0, 1.0, 0.35),
-    ParamSpec::float("tapeBlend", P_BLEND, 0.0, 1.0, 0.42),
-    ParamSpec::boolean("tapeTrails", P_TRAILS, true),
+    ParamSpec::choice("tapeHeadMode", P_HEAD, 2, 0).choices("Tape head mode", &["Fixed", "Multi-Head", "Sound-on-Sound"]),
+    ParamSpec::float("tapeTimeMs", P_TIME, 60.0, 1_500.0, 380.0).ui("Tape Time", "ms", 5.0),
+    ParamSpec::float("tapeRepeats", P_REPEATS, 0.0, 0.96, 0.48).ui("Repeats", "%", 0.01),
+    ParamSpec::float("tapeWowFlutter", P_WOW, 0.0, 1.0, 0.30).ui("Wow & Flutter", "%", 0.01),
+    ParamSpec::float("tapeAge", P_AGE, 0.0, 1.0, 0.35).ui("Tape Age", "%", 0.01),
+    ParamSpec::float("tapeBlend", P_BLEND, 0.0, 1.0, 0.42).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::boolean("tapeTrails", P_TRAILS, true).label("Trails"),
 ];
 
 const MAX_DELAY_SEC: f32 = 1.5;

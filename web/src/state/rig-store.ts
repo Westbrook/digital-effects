@@ -22,7 +22,16 @@ import {
   subdivisionToHz,
   subdivisionToMs,
 } from '../audio/effect-recipes';
-import { PhoneRemoteBridge, RemoteCommand } from '../audio/remote-bridge';
+import {
+  CloudRemoteBridge,
+  PhoneRemoteBridge,
+  RemoteCommand,
+  RemoteMode,
+  buildRemotePairingUrl,
+  generateRemoteSessionId,
+  getOrCreateRemoteSessionId,
+  saveRemoteSessionId,
+} from '../audio/remote-bridge';
 
 export type TempoTarget = 'delay' | 'tape' | 'mod' | 'h9';
 export type TempoSyncMap = Record<TempoTarget, NoteSubdivision | null>;
@@ -67,6 +76,8 @@ export interface ConditioningState {
   gateThresholdDb: number;
   gateEnabled: boolean;
   outputGainDb: number;
+  feedbackGuardEnabled: boolean;
+  feedbackSensitivity: number;
 }
 
 export interface ToastItem {
@@ -193,6 +204,7 @@ function setMacroValueOnRig(rig: RigPreset, param: MacroTarget['param'], value: 
 export class RigStore {
   readonly engine = new DspEngineClient();
   readonly remote = new PhoneRemoteBridge();
+  readonly cloudRemote = new CloudRemoteBridge();
 
   // Persisted presets
   readonly presets = new Signal.State<RigPreset[]>(loadPresets());
@@ -243,6 +255,8 @@ export class RigStore {
     gateThresholdDb: -55,
     gateEnabled: true,
     outputGainDb: -60,
+    feedbackGuardEnabled: false,
+    feedbackSensitivity: 0.5,
   });
 
   // High-frequency telemetry (kept separate so meters update without re-rendering parameter racks)
@@ -253,13 +267,18 @@ export class RigStore {
     outputRms: 0,
     clipped: false,
     gateOpen: false,
+    notches: [],
   });
 
-  // Diagnostics & remote bridge
+  // Diagnostics & remote pairing
   readonly diagnostics = new Signal.State<AudioDiagnostics | null>(null);
   readonly measuredLatency = new Signal.State<string>('Not run');
+  readonly remoteMode = new Signal.State<RemoteMode>('cloud');
+  readonly remoteSessionId = new Signal.State<string>(getOrCreateRemoteSessionId());
   readonly remoteStatus = new Signal.State<string>('Disconnected');
-  readonly remoteLanUrl = new Signal.State<string | null>(null);
+  readonly remoteLanUrl = new Signal.State<string | null>(
+    buildRemotePairingUrl(this.remoteSessionId.get())
+  );
 
   // Computed derived views
   readonly engineReady = new Signal.Computed(() => {
@@ -329,16 +348,23 @@ export class RigStore {
       );
     };
 
-    this.remote.onStatus = (status, lanUrl) => {
+    const handleRemoteStatus = (status: string, url: string | null) => {
       this.remoteStatus.set(status);
-      this.remoteLanUrl.set(lanUrl);
+      if (url !== null || this.remoteMode.get() === 'lan') {
+        this.remoteLanUrl.set(url);
+      }
       if (status === 'Connected') {
         this.pushRemoteState();
-        this.notify('Remote bridge connected', 'success');
+        this.notify(
+          this.remoteMode.get() === 'cloud'
+            ? 'QR phone relay connected'
+            : 'LAN remote bridge connected',
+          'success'
+        );
       }
     };
 
-    this.remote.onCommand = (cmd: RemoteCommand) => {
+    const handleRemoteCommand = (cmd: RemoteCommand) => {
       if (cmd.action === 'selectPreset' && typeof cmd.idx === 'number') {
         this.selectPreset(cmd.idx);
       } else if (cmd.action === 'toggleStomp' && typeof cmd.id === 'number') {
@@ -353,6 +379,16 @@ export class RigStore {
         this.togglePanicMute();
       }
     };
+
+    this.remote.onStatus = (status, lanUrl) => {
+      if (this.remoteMode.get() === 'lan') handleRemoteStatus(status, lanUrl);
+    };
+    this.remote.onCommand = handleRemoteCommand;
+
+    this.cloudRemote.onStatus = (status, pairUrl) => {
+      if (this.remoteMode.get() === 'cloud') handleRemoteStatus(status, pairUrl);
+    };
+    this.cloudRemote.onCommand = handleRemoteCommand;
   }
 
   get activeRig(): RigPreset {
@@ -374,8 +410,8 @@ export class RigStore {
   }
 
   pushRemoteState(): void {
-    this.remote.sendState({
-      type: 'state',
+    const payload = {
+      type: 'state' as const,
       activePresetIdx: this.activePresetIdx.get(),
       freeze: this._activeRig.granular.freeze,
       bypassAll: this.isBypassAll.get(),
@@ -386,7 +422,12 @@ export class RigStore {
         name: EFFECT_NAMES[id],
         bypassed: getRigEffectBypass(this._activeRig, id),
       })),
-    });
+    };
+    if (this.remoteMode.get() === 'cloud') {
+      this.cloudRemote.sendState(payload);
+    } else {
+      this.remote.sendState(payload);
+    }
   }
 
   async toggleEngine(): Promise<void> {
@@ -476,6 +517,8 @@ export class RigStore {
     this.engine.setParam('gateThresholdDb', c.gateThresholdDb);
     this.engine.setParam('gateEnabled', c.gateEnabled);
     this.engine.setParam('outputGainDb', c.outputGainDb);
+    this.engine.setParam('feedbackGuardEnabled', c.feedbackGuardEnabled);
+    this.engine.setParam('feedbackSensitivity', c.feedbackSensitivity);
   }
 
   toggleBypassAll(): void {
@@ -552,6 +595,13 @@ export class RigStore {
     this.notify(`Applied ${name} input conditioning`, 'info');
   }
 
+  clearNotches(): void {
+    this.engine.clearNotches();
+    const cur = this.meters.get();
+    this.meters.set({ ...cur, notches: [] });
+    this.notify('Cleared anti-feedback notches', 'info');
+  }
+
   private recordHistory(coalesceKey?: string): void {
     const now = performance.now();
     if (coalesceKey && this.lastHistoryKey === coalesceKey && now - this.lastHistoryTime < 450) {
@@ -616,8 +666,45 @@ export class RigStore {
     this.engine.triggerLoopbackProbe();
   }
 
+  setRemoteMode(mode: RemoteMode): void {
+    if (this.remoteMode.get() === mode) return;
+    this.disconnectRemote();
+    this.remoteMode.set(mode);
+    if (mode === 'cloud') {
+      this.remoteLanUrl.set(buildRemotePairingUrl(this.remoteSessionId.get()));
+    } else {
+      this.remoteLanUrl.set(null);
+    }
+    this.remoteStatus.set('Disconnected');
+  }
+
   connectRemote(): void {
-    void this.remote.connect(5174);
+    if (this.remoteMode.get() === 'cloud') {
+      this.cloudRemote.connect(this.remoteSessionId.get());
+    } else {
+      void this.remote.connect(5174);
+    }
+  }
+
+  disconnectRemote(): void {
+    this.cloudRemote.disconnect();
+    this.remote.disconnect();
+    this.remoteStatus.set('Disconnected');
+  }
+
+  regenerateRemoteSession(): void {
+    const wasConnected =
+      this.remoteMode.get() === 'cloud' &&
+      (this.remoteStatus.get() === 'Connected' || this.remoteStatus.get() === 'Connecting…');
+    const nextId = generateRemoteSessionId();
+    saveRemoteSessionId(nextId);
+    this.remoteSessionId.set(nextId);
+    const pairUrl = buildRemotePairingUrl(nextId);
+    this.remoteLanUrl.set(pairUrl);
+    if (wasConnected) {
+      this.cloudRemote.connect(nextId);
+    }
+    this.notify('Generated new pairing QR code', 'info');
   }
 
   selectPreset(idx: number): void {
@@ -910,6 +997,7 @@ export class RigStore {
 
   dispose(): void {
     this.heldMidis.clear();
+    this.cloudRemote.disconnect();
     this.remote.disconnect();
     void this.engine.stop();
   }

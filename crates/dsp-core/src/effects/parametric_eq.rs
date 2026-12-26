@@ -13,21 +13,24 @@ const fn band_params(
     f: &'static str,
     g: &'static str,
     q: &'static str,
+    fl: &'static str,
+    gl: &'static str,
+    ql: &'static str,
     base: u8,
     freq: f32,
     qd: f32,
 ) -> [ParamSpec; 3] {
     [
-        ParamSpec::float(f, base, 25.0, 20_000.0, freq),
-        ParamSpec::float(g, base + 1, -15.0, 15.0, 0.0),
-        ParamSpec::float(q, base + 2, 0.35, 10.0, qd),
+        ParamSpec::float(f, base, 25.0, 20_000.0, freq).ui(fl, "Hz", 5.0),
+        ParamSpec::float(g, base + 1, -15.0, 15.0, 0.0).ui(gl, "dB", 0.5),
+        ParamSpec::float(q, base + 2, 0.35, 10.0, qd).ui(ql, "Q", 0.05),
     ]
 }
 
-const B0: [ParamSpec; 3] = band_params("peqBand0Freq", "peqBand0Gain", "peqBand0Q", 0, 110.0, 0.75);
-const B1: [ParamSpec; 3] = band_params("peqBand1Freq", "peqBand1Gain", "peqBand1Q", 3, 420.0, 1.4);
-const B2: [ParamSpec; 3] = band_params("peqBand2Freq", "peqBand2Gain", "peqBand2Q", 6, 1800.0, 1.4);
-const B3: [ParamSpec; 3] = band_params("peqBand3Freq", "peqBand3Gain", "peqBand3Q", 9, 4800.0, 0.75);
+const B0: [ParamSpec; 3] = band_params("peqBand0Freq", "peqBand0Gain", "peqBand0Q", "Low Shelf Freq", "Low Shelf Gain", "Low Shelf Q", 0, 110.0, 0.75);
+const B1: [ParamSpec; 3] = band_params("peqBand1Freq", "peqBand1Gain", "peqBand1Q", "Low-Mid Freq", "Low-Mid Gain", "Low-Mid Q", 3, 420.0, 1.4);
+const B2: [ParamSpec; 3] = band_params("peqBand2Freq", "peqBand2Gain", "peqBand2Q", "High-Mid Freq", "High-Mid Gain", "High-Mid Q", 6, 1800.0, 1.4);
+const B3: [ParamSpec; 3] = band_params("peqBand3Freq", "peqBand3Gain", "peqBand3Q", "High Shelf Freq", "High Shelf Gain", "High Shelf Q", 9, 4800.0, 0.75);
 
 pub const PARAMS: &[ParamSpec] = &[
     B0[0], B0[1], B0[2], B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B3[0], B3[1], B3[2],

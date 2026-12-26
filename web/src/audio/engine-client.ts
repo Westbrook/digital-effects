@@ -33,6 +33,7 @@ export interface MeterSnapshot {
   outputRms: number;
   clipped: boolean;
   gateOpen: boolean;
+  notches?: number[];
   looperTracks?: [LooperTrackTelemetry, LooperTrackTelemetry];
 }
 
@@ -482,6 +483,10 @@ export class DspEngineClient {
 
   clearEffect(effectId: EffectIdNum): void {
     this.worklet?.port.postMessage({ type: 'clear-effect', effectId });
+  }
+
+  clearNotches(): void {
+    this.worklet?.port.postMessage({ type: 'clear-notches' });
   }
 
   looperAction(action: 'trigger' | 'stop' | 'clear' | 'undo' | 'stop-all' | 'clear-all', track = 0): void {

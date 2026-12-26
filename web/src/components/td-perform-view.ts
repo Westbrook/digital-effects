@@ -490,24 +490,24 @@ export class TdPerformView extends LitElement {
         </div>
       </aside>
 
-      <td-tooltip for="btn-undo" warmup-group="preset-actions" arrow>
+      <en-tooltip for="btn-undo" warmup-group="preset-actions" arrow>
         <span slot="content">Undo last parameter or routing edit (⌘Z)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-redo" warmup-group="preset-actions" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-redo" warmup-group="preset-actions" arrow>
         <span slot="content">Redo previously undone edit (⇧⌘Z)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-ab" warmup-group="preset-actions" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-ab" warmup-group="preset-actions" arrow>
         <span slot="content">Switch between Snapshot A and Snapshot B to compare live edits against the saved sound</span>
-      </td-tooltip>
-      <td-tooltip for="btn-revert" warmup-group="preset-actions" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-revert" warmup-group="preset-actions" arrow>
         <span slot="content">Discard unsaved edits and restore the active preset</span>
-      </td-tooltip>
-      <td-tooltip for="btn-save" warmup-group="preset-actions" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-save" warmup-group="preset-actions" arrow>
         <span slot="content">Overwrite the active preset slot in browser storage with your current rig</span>
-      </td-tooltip>
-      <td-tooltip for="btn-show-all" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-show-all" arrow>
         <span slot="content">Toggle between showing only active effects or all ${total} modules in the rack</span>
-      </td-tooltip>
+      </en-tooltip>
       ${rig.chainOrder.map((id) => {
         const bypassed = getRigEffectBypass(rig, id);
         const isMin = s.minimized.has(id);
@@ -519,23 +519,23 @@ export class TdPerformView extends LitElement {
               ? `Bypass ${EFFECT_NAMES[id]} (new input stops; trails play out when Trails is ON)`
               : `Bypass ${EFFECT_NAMES[id]}`;
         return html`
-          <td-tooltip for=${`dock-fx-${id}`} warmup-group="dock-strip" arrow>
+          <en-tooltip for=${`dock-fx-${id}`} warmup-group="dock-strip" arrow>
             <span slot="content">${tip}</span>
-          </td-tooltip>
+          </en-tooltip>
         `;
       })}
-      <td-tooltip for="btn-freeze" warmup-group="perf-top" arrow>
+      <en-tooltip for="btn-freeze" warmup-group="perf-top" arrow>
         <span slot="content">Lock the Granular buffer to sustain captured sound as a continuous drone (F)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-bpm-down" warmup-group="perf-top" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-bpm-down" warmup-group="perf-top" arrow>
         <span slot="content">Decrease master tempo by 5 BPM (updates all tempo-synced effects)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-bpm-tap" warmup-group="perf-top" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-bpm-tap" warmup-group="perf-top" arrow>
         <span slot="content">Tap repeatedly to set master tempo for synced delays and modulation (T)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-bpm-up" warmup-group="perf-top" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-bpm-up" warmup-group="perf-top" arrow>
         <span slot="content">Increase master tempo by 5 BPM (updates all tempo-synced effects)</span>
-      </td-tooltip>
+      </en-tooltip>
     `;
   }
 }

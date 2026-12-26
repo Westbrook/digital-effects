@@ -25,14 +25,14 @@ const P_BLEND: u8 = 6;
 const P_TRAILS: u8 = 7;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::choice("h9Mode", P_MODE, 2, 0),
-    ParamSpec::float("h9Size", P_SIZE, 0.0, 1.0, 0.65),
-    ParamSpec::float("h9Decay", P_DECAY, 0.05, 0.99, 0.78),
-    ParamSpec::float("h9PitchAmount", P_PITCH, 0.0, 1.0, 0.55),
-    ParamSpec::float("h9ModDepth", P_MOD, 0.0, 1.0, 0.45),
-    ParamSpec::float("h9ToneHz", P_TONE, 1_000.0, 12_000.0, 6_800.0),
-    ParamSpec::float("h9Blend", P_BLEND, 0.0, 1.0, 0.45),
-    ParamSpec::boolean("h9Trails", P_TRAILS, true),
+    ParamSpec::choice("h9Mode", P_MODE, 2, 0).choices("H9 algorithm", &["Shimmer", "Blackhole", "Dual Pitch Delay"]),
+    ParamSpec::float("h9Size", P_SIZE, 0.0, 1.0, 0.65).ui("Space Size", "%", 0.01),
+    ParamSpec::float("h9Decay", P_DECAY, 0.05, 0.99, 0.78).ui("Decay", "%", 0.01),
+    ParamSpec::float("h9PitchAmount", P_PITCH, 0.0, 1.0, 0.55).ui("Shimmer (+1o/+5th)", "%", 0.01),
+    ParamSpec::float("h9ModDepth", P_MOD, 0.0, 1.0, 0.45).ui("Orbital Mod", "%", 0.01),
+    ParamSpec::float("h9ToneHz", P_TONE, 1_000.0, 12_000.0, 6_800.0).ui("Tone (LPF)", "Hz", 100.0),
+    ParamSpec::float("h9Blend", P_BLEND, 0.0, 1.0, 0.45).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::boolean("h9Trails", P_TRAILS, true).label("Trails"),
 ];
 
 /// Outer-loop feedback coefficients. The injected level is

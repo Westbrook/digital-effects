@@ -20,11 +20,11 @@ const P_FEEDBACK: u8 = 3;
 const P_BLEND: u8 = 4;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::choice("modMode", P_MODE, 3, 0),
-    ParamSpec::float("modRateHz", P_RATE, 0.1, 8.0, 1.2),
-    ParamSpec::float("modDepth", P_DEPTH, 0.0, 1.0, 0.55),
-    ParamSpec::float("modFeedback", P_FEEDBACK, 0.0, 0.85, 0.25),
-    ParamSpec::float("modBlend", P_BLEND, 0.0, 1.0, 0.5),
+    ParamSpec::choice("modMode", P_MODE, 3, 0).choices("Modulation mode", &["Chorus", "Flanger", "Phaser", "Tremolo"]),
+    ParamSpec::float("modRateHz", P_RATE, 0.1, 8.0, 1.2).ui("LFO Rate", "Hz", 0.05),
+    ParamSpec::float("modDepth", P_DEPTH, 0.0, 1.0, 0.55).ui("Depth", "%", 0.01),
+    ParamSpec::float("modFeedback", P_FEEDBACK, 0.0, 0.85, 0.25).ui("Feedback", "%", 0.01),
+    ParamSpec::float("modBlend", P_BLEND, 0.0, 1.0, 0.5).ui("Wet / Dry Blend", "%", 0.01),
 ];
 
 const PHASER_CTRL: usize = 16;

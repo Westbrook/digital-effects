@@ -42,6 +42,8 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
         else if (msg.action === 'clear-all') this.wasm.dsp_looper_clear_all();
       } else if (msg.type === 'kill-wet' && this.ready) {
         this.wasm.dsp_panic_kill_wet();
+      } else if (msg.type === 'clear-notches' && this.ready) {
+        this.wasm.dsp_clear_notches();
       } else if (msg.type === 'probe-latency' && this.ready) {
         this.probeActive = true;
         this.probeElapsedSamples = 0;
@@ -149,6 +151,11 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
 
     this.frameCount++;
     if (this.frameCount % 12 === 0) {
+      const notchCount = this.wasm.dsp_get_notch_count();
+      const notches = [];
+      for (let i = 0; i < notchCount; i++) {
+        notches.push(Math.round(this.wasm.dsp_get_notch_freq(i)));
+      }
       this.port.postMessage({
         type: 'meters',
         inputPeak: this.wasm.dsp_get_input_peak(),
@@ -157,6 +164,7 @@ class TromboneDspProcessor extends AudioWorkletProcessor {
         outputRms: this.wasm.dsp_get_output_rms(),
         clipped: this.wasm.dsp_get_clipped() !== 0,
         gateOpen: this.wasm.dsp_get_gate_open() !== 0,
+        notches,
         looperTracks: [
           {
             state: this.wasm.dsp_looper_get_track_state(0),

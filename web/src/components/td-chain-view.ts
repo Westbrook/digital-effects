@@ -270,23 +270,23 @@ export class TdChainView extends LitElement {
 
       ${CHAIN_TEMPLATES.map(
         (tpl) => html`
-          <td-tooltip for=${`tpl-${tpl.id}`} warmup-group="chain-templates" arrow>
+          <en-tooltip for=${`tpl-${tpl.id}`} warmup-group="chain-templates" arrow>
             <span slot="content">${tpl.description}</span>
-          </td-tooltip>
+          </en-tooltip>
         `
       )}
       ${rig.chainOrder.map((id) => {
         const bypassed = getRigEffectBypass(rig, id);
         return html`
-          <td-tooltip for=${`slot-pwr-${id}`} warmup-group="chain-grid" arrow>
+          <en-tooltip for=${`slot-pwr-${id}`} warmup-group="chain-grid" arrow>
             <span slot="content">${bypassed ? `Enable ${EFFECT_NAMES[id]}` : `Bypass ${EFFECT_NAMES[id]}`}</span>
-          </td-tooltip>
-          <td-tooltip for=${`slot-prev-${id}`} warmup-group="chain-grid" arrow>
+          </en-tooltip>
+          <en-tooltip for=${`slot-prev-${id}`} warmup-group="chain-grid" arrow>
             <span slot="content">Move ${EFFECT_NAMES[id]} earlier in the signal chain</span>
-          </td-tooltip>
-          <td-tooltip for=${`slot-next-${id}`} warmup-group="chain-grid" arrow>
+          </en-tooltip>
+          <en-tooltip for=${`slot-next-${id}`} warmup-group="chain-grid" arrow>
             <span slot="content">Move ${EFFECT_NAMES[id]} later in the signal chain</span>
-          </td-tooltip>
+          </en-tooltip>
         `;
       })}
     `;

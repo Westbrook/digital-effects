@@ -19,10 +19,10 @@ const P_LEVEL: u8 = 2;
 const P_BLEND: u8 = 3;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("compSustain", P_SUSTAIN, 0.0, 1.0, 0.45),
-    ParamSpec::float("compAttackMs", P_ATTACK, 2.0, 50.0, 12.0),
-    ParamSpec::float("compLevelDb", P_LEVEL, -6.0, 12.0, 2.0),
-    ParamSpec::float("compBlend", P_BLEND, 0.0, 1.0, 0.75),
+    ParamSpec::float("compSustain", P_SUSTAIN, 0.0, 1.0, 0.45).ui("Sustain", "%", 0.01),
+    ParamSpec::float("compAttackMs", P_ATTACK, 2.0, 50.0, 12.0).ui("Attack", "ms", 1.0),
+    ParamSpec::float("compLevelDb", P_LEVEL, -6.0, 12.0, 2.0).ui("Makeup Level", "dB", 0.5),
+    ParamSpec::float("compBlend", P_BLEND, 0.0, 1.0, 0.75).ui("Parallel Blend", "%", 0.01),
 ];
 
 pub struct Compressor {

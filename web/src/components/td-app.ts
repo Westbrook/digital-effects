@@ -680,21 +680,21 @@ export class TdApp extends LitElement {
         </div>
       </header>
 
-      <td-tooltip for="btn-bypass" warmup-group="cmd-bar" arrow>
+      <en-tooltip for="btn-bypass" warmup-group="cmd-bar" arrow>
         <span slot="content">Bypass all 13 effects and pass dry input straight through (B)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-kill-wet" warmup-group="cmd-bar" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-kill-wet" warmup-group="cmd-bar" arrow>
         <span slot="content">Flush all delay, reverb, and granular tails to silence without stopping the Looper (K)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-mute" warmup-group="cmd-bar" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-mute" warmup-group="cmd-bar" arrow>
         <span slot="content">Emergency panic mute — silences all audio output immediately (M)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-palette" warmup-group="cmd-bar" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-palette" warmup-group="cmd-bar" arrow>
         <span slot="content">Open Command Palette to search presets, effects, and actions (⌘K)</span>
-      </td-tooltip>
-      <td-tooltip for="btn-engine" warmup-group="cmd-bar" arrow>
+      </en-tooltip>
+      <en-tooltip for="btn-engine" warmup-group="cmd-bar" arrow>
         <span slot="content">${s.running ? 'Stop the WebAssembly DSP engine and release the microphone' : 'Start the WebAssembly DSP audio engine (requests microphone, or falls back to synth)'}</span>
-      </td-tooltip>
+      </en-tooltip>
 
       ${s.alertOpen
         ? html`

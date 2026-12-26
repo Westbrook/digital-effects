@@ -1,16 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "maxBlockSize": 1024,
   "engine": {
     "id": 255,
     "params": [
-      { "name": "inputTrimDb", "id": 0, "min": -24, "max": 24, "default": 0, "kind": "float" },
-      { "name": "outputGainDb", "id": 1, "min": -60, "max": 12, "default": 0, "kind": "float" },
-      { "name": "hpfHz", "id": 2, "min": 20, "max": 300, "default": 50, "kind": "float" },
-      { "name": "gateThresholdDb", "id": 3, "min": -90, "max": -6, "default": -55, "kind": "float" },
-      { "name": "gateEnabled", "id": 4, "min": 0, "max": 1, "default": 1, "kind": "bool" },
-      { "name": "bypass", "id": 5, "min": 0, "max": 1, "default": 0, "kind": "bool" },
-      { "name": "panicMute", "id": 6, "min": 0, "max": 1, "default": 0, "kind": "bool" }
+      { "name": "inputTrimDb", "id": 0, "label": "Input Trim", "min": -24, "max": 24, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+      { "name": "outputGainDb", "id": 1, "label": "Monitor Gain", "min": -60, "max": 12, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+      { "name": "hpfHz", "id": 2, "label": "High-Pass Filter", "min": 20, "max": 300, "default": 50, "kind": "float", "step": 5, "unit": "Hz" },
+      { "name": "gateThresholdDb", "id": 3, "label": "Gate Threshold", "min": -90, "max": -6, "default": -55, "kind": "float", "step": 1, "unit": "dB" },
+      { "name": "gateEnabled", "id": 4, "label": "Noise Gate", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 },
+      { "name": "bypass", "id": 5, "label": "Bypass All", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+      { "name": "panicMute", "id": 6, "label": "Panic Mute", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+      { "name": "feedbackGuardEnabled", "id": 7, "label": "Anti-Feedback Guard", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+      { "name": "feedbackSensitivity", "id": 8, "label": "Notch Sensitivity", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" }
     ]
   },
   "effects": [
@@ -18,170 +20,183 @@
       "id": 0,
       "key": "pitch",
       "label": "Pitch / Octave",
+      "category": "Pitch",
       "params": [
-        { "name": "pitchSemitones", "id": 0, "min": -24, "max": 12, "default": -12, "kind": "float" },
-        { "name": "pitchBlend", "id": 1, "min": 0, "max": 1, "default": 0.5, "kind": "float" },
-        { "name": "pitchToneHz", "id": 2, "min": 600, "max": 14000, "default": 6000, "kind": "float" }
+        { "name": "pitchSemitones", "id": 0, "label": "Pitch Shift", "min": -24, "max": 12, "default": -12, "kind": "float", "step": 0.5, "unit": "st" },
+        { "name": "pitchBlend", "id": 1, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "pitchToneHz", "id": 2, "label": "Voice Tone (LPF)", "min": 600, "max": 14000, "default": 6000, "kind": "float", "step": 100, "unit": "Hz" }
       ]
     },
     {
       "id": 1,
       "key": "ring",
       "label": "Ring Mod",
+      "category": "Modulation",
       "params": [
-        { "name": "ringFreqHz", "id": 0, "min": 2, "max": 1200, "default": 110, "kind": "float" },
-        { "name": "ringWaveform", "id": 1, "min": 0, "max": 1, "default": 0, "kind": "choice" },
-        { "name": "ringEnvMod", "id": 2, "min": 0, "max": 1, "default": 0.25, "kind": "float" },
-        { "name": "ringBlend", "id": 3, "min": 0, "max": 1, "default": 0.5, "kind": "float" }
+        { "name": "ringFreqHz", "id": 0, "label": "Carrier Freq", "min": 2, "max": 1200, "default": 110, "kind": "float", "step": 1, "unit": "Hz" },
+        { "name": "ringWaveform", "id": 1, "label": "Carrier waveform", "min": 0, "max": 1, "default": 0, "kind": "choice", "step": 1, "choices": ["Sine", "Triangle"] },
+        { "name": "ringEnvMod", "id": 2, "label": "Envelope Sweep", "min": 0, "max": 1, "default": 0.25, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "ringBlend", "id": 3, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" }
       ]
     },
     {
       "id": 2,
       "key": "reverb",
       "label": "Reverb",
+      "category": "Space",
       "params": [
-        { "name": "reverbDecay", "id": 0, "min": 0, "max": 1, "default": 0.65, "kind": "float" },
-        { "name": "reverbDamping", "id": 1, "min": 0, "max": 1, "default": 0.4, "kind": "float" },
-        { "name": "reverbPreDelayMs", "id": 2, "min": 0, "max": 120, "default": 18, "kind": "float" },
-        { "name": "reverbModDepth", "id": 3, "min": 0, "max": 1, "default": 0.2, "kind": "float" },
-        { "name": "reverbBlend", "id": 4, "min": 0, "max": 1, "default": 0.3, "kind": "float" },
-        { "name": "reverbTrails", "id": 5, "min": 0, "max": 1, "default": 1, "kind": "bool" }
+        { "name": "reverbDecay", "id": 0, "label": "Decay", "min": 0, "max": 1, "default": 0.65, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "reverbDamping", "id": 1, "label": "HF Damping", "min": 0, "max": 1, "default": 0.4, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "reverbPreDelayMs", "id": 2, "label": "Pre-Delay", "min": 0, "max": 120, "default": 18, "kind": "float", "step": 1, "unit": "ms" },
+        { "name": "reverbModDepth", "id": 3, "label": "Hall Mod", "min": 0, "max": 1, "default": 0.2, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "reverbBlend", "id": 4, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.3, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "reverbTrails", "id": 5, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 3,
       "key": "granular",
       "label": "Granular Freeze",
+      "category": "Texture",
       "params": [
-        { "name": "granularMode", "id": 0, "min": 0, "max": 7, "default": 0, "kind": "choice" },
-        { "name": "granularBlend", "id": 1, "min": 0, "max": 1, "default": 0.5, "kind": "float" },
-        { "name": "granularFeedback", "id": 2, "min": 0, "max": 0.95, "default": 0.4, "kind": "float" },
-        { "name": "granularDelayPitch", "id": 3, "min": 0, "max": 1, "default": 0.35, "kind": "float" },
-        { "name": "granularParam", "id": 4, "min": 0, "max": 1, "default": 0.5, "kind": "float" },
-        { "name": "granularChop", "id": 5, "min": 0, "max": 1, "default": 0.35, "kind": "float" },
-        { "name": "granularFreeze", "id": 6, "min": 0, "max": 1, "default": 0, "kind": "bool" },
-        { "name": "granularTrails", "id": 7, "min": 0, "max": 1, "default": 1, "kind": "bool" }
+        { "name": "granularMode", "id": 0, "label": "Granular mode", "min": 0, "max": 7, "default": 0, "kind": "choice", "step": 1, "choices": ["Delay + Density", "Delay + LFO", "Delay + Reverse", "Delay + Rnd Pitch", "Delay + Random", "Pitch + Detune", "Pitch + LFO", "Pitch + Density"] },
+        { "name": "granularBlend", "id": 1, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularFeedback", "id": 2, "label": "Feedback", "min": 0, "max": 0.95, "default": 0.4, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularDelayPitch", "id": 3, "label": "Delay / Pitch", "min": 0, "max": 1, "default": 0.35, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularParam", "id": 4, "label": "Mode Param", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularChop", "id": 5, "label": "Chop / Auto-Freeze", "min": 0, "max": 1, "default": 0.35, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularFreeze", "id": 6, "label": "Freeze", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+        { "name": "granularTrails", "id": 7, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 4,
       "key": "compressor",
       "label": "Compressor",
+      "category": "Dynamics",
       "params": [
-        { "name": "compSustain", "id": 0, "min": 0, "max": 1, "default": 0.45, "kind": "float" },
-        { "name": "compAttackMs", "id": 1, "min": 2, "max": 50, "default": 12, "kind": "float" },
-        { "name": "compLevelDb", "id": 2, "min": -6, "max": 12, "default": 2, "kind": "float" },
-        { "name": "compBlend", "id": 3, "min": 0, "max": 1, "default": 0.75, "kind": "float" }
+        { "name": "compSustain", "id": 0, "label": "Sustain", "min": 0, "max": 1, "default": 0.45, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "compAttackMs", "id": 1, "label": "Attack", "min": 2, "max": 50, "default": 12, "kind": "float", "step": 1, "unit": "ms" },
+        { "name": "compLevelDb", "id": 2, "label": "Makeup Level", "min": -6, "max": 12, "default": 2, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "compBlend", "id": 3, "label": "Parallel Blend", "min": 0, "max": 1, "default": 0.75, "kind": "float", "step": 0.01, "unit": "%" }
       ]
     },
     {
       "id": 5,
       "key": "toneEq",
       "label": "Tone EQ",
+      "category": "Filter",
       "params": [
-        { "name": "eqLowDb", "id": 0, "min": -12, "max": 12, "default": 0, "kind": "float" },
-        { "name": "eqMidDb", "id": 1, "min": -12, "max": 12, "default": 0, "kind": "float" },
-        { "name": "eqHighDb", "id": 2, "min": -12, "max": 12, "default": 0, "kind": "float" },
-        { "name": "eqVoicing", "id": 3, "min": 0, "max": 3, "default": 0, "kind": "choice" }
+        { "name": "eqLowDb", "id": 0, "label": "Low (130 Hz)", "min": -12, "max": 12, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "eqMidDb", "id": 1, "label": "Mid (850 Hz)", "min": -12, "max": 12, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "eqHighDb", "id": 2, "label": "High (3.5 kHz)", "min": -12, "max": 12, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "eqVoicing", "id": 3, "label": "EQ voicing", "min": 0, "max": 3, "default": 0, "kind": "choice", "step": 1, "choices": ["Flat", "Warm Horn", "Presence", "Sub-Scoop"] }
       ]
     },
     {
       "id": 6,
       "key": "drive",
       "label": "Drive / Synth",
+      "category": "Drive",
       "params": [
-        { "name": "driveMode", "id": 0, "min": 0, "max": 2, "default": 0, "kind": "choice" },
-        { "name": "driveAmount", "id": 1, "min": 0, "max": 1, "default": 0.45, "kind": "float" },
-        { "name": "driveToneHz", "id": 2, "min": 600, "max": 8000, "default": 3200, "kind": "float" },
-        { "name": "driveBlend", "id": 3, "min": 0, "max": 1, "default": 0.55, "kind": "float" }
+        { "name": "driveMode", "id": 0, "label": "Drive mode", "min": 0, "max": 2, "default": 0, "kind": "choice", "step": 1, "choices": ["Warm OD", "Brass Fuzz", "Square Synth"] },
+        { "name": "driveAmount", "id": 1, "label": "Drive", "min": 0, "max": 1, "default": 0.45, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "driveToneHz", "id": 2, "label": "Tone (LPF)", "min": 600, "max": 8000, "default": 3200, "kind": "float", "step": 50, "unit": "Hz" },
+        { "name": "driveBlend", "id": 3, "label": "Clean / Wet Blend", "min": 0, "max": 1, "default": 0.55, "kind": "float", "step": 0.01, "unit": "%" }
       ]
     },
     {
       "id": 7,
       "key": "modulation",
       "label": "Modulation",
+      "category": "Modulation",
       "params": [
-        { "name": "modMode", "id": 0, "min": 0, "max": 3, "default": 0, "kind": "choice" },
-        { "name": "modRateHz", "id": 1, "min": 0.1, "max": 8, "default": 1.2, "kind": "float" },
-        { "name": "modDepth", "id": 2, "min": 0, "max": 1, "default": 0.55, "kind": "float" },
-        { "name": "modFeedback", "id": 3, "min": 0, "max": 0.85, "default": 0.25, "kind": "float" },
-        { "name": "modBlend", "id": 4, "min": 0, "max": 1, "default": 0.5, "kind": "float" }
+        { "name": "modMode", "id": 0, "label": "Modulation mode", "min": 0, "max": 3, "default": 0, "kind": "choice", "step": 1, "choices": ["Chorus", "Flanger", "Phaser", "Tremolo"] },
+        { "name": "modRateHz", "id": 1, "label": "LFO Rate", "min": 0.1, "max": 8, "default": 1.2, "kind": "float", "step": 0.05, "unit": "Hz" },
+        { "name": "modDepth", "id": 2, "label": "Depth", "min": 0, "max": 1, "default": 0.55, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "modFeedback", "id": 3, "label": "Feedback", "min": 0, "max": 0.85, "default": 0.25, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "modBlend", "id": 4, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" }
       ]
     },
     {
       "id": 8,
       "key": "delay",
       "label": "Delay",
+      "category": "Time",
       "params": [
-        { "name": "delayTimeMs", "id": 0, "min": 40, "max": 1500, "default": 350, "kind": "float" },
-        { "name": "delayFeedback", "id": 1, "min": 0, "max": 0.92, "default": 0.42, "kind": "float" },
-        { "name": "delayToneHz", "id": 2, "min": 1000, "max": 12000, "default": 4500, "kind": "float" },
-        { "name": "delayBlend", "id": 3, "min": 0, "max": 1, "default": 0.35, "kind": "float" },
-        { "name": "delayTrails", "id": 4, "min": 0, "max": 1, "default": 1, "kind": "bool" }
+        { "name": "delayTimeMs", "id": 0, "label": "Delay Time", "min": 40, "max": 1500, "default": 350, "kind": "float", "step": 5, "unit": "ms" },
+        { "name": "delayFeedback", "id": 1, "label": "Feedback", "min": 0, "max": 0.92, "default": 0.42, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "delayToneHz", "id": 2, "label": "Analog Tone", "min": 1000, "max": 12000, "default": 4500, "kind": "float", "step": 100, "unit": "Hz" },
+        { "name": "delayBlend", "id": 3, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.35, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "delayTrails", "id": 4, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 9,
       "key": "tape",
       "label": "Tape Delay",
+      "category": "Time",
       "params": [
-        { "name": "tapeHeadMode", "id": 0, "min": 0, "max": 2, "default": 0, "kind": "choice" },
-        { "name": "tapeTimeMs", "id": 1, "min": 60, "max": 1500, "default": 380, "kind": "float" },
-        { "name": "tapeRepeats", "id": 2, "min": 0, "max": 0.96, "default": 0.48, "kind": "float" },
-        { "name": "tapeWowFlutter", "id": 3, "min": 0, "max": 1, "default": 0.3, "kind": "float" },
-        { "name": "tapeAge", "id": 4, "min": 0, "max": 1, "default": 0.35, "kind": "float" },
-        { "name": "tapeBlend", "id": 5, "min": 0, "max": 1, "default": 0.42, "kind": "float" },
-        { "name": "tapeTrails", "id": 6, "min": 0, "max": 1, "default": 1, "kind": "bool" }
+        { "name": "tapeHeadMode", "id": 0, "label": "Tape head mode", "min": 0, "max": 2, "default": 0, "kind": "choice", "step": 1, "choices": ["Fixed", "Multi-Head", "Sound-on-Sound"] },
+        { "name": "tapeTimeMs", "id": 1, "label": "Tape Time", "min": 60, "max": 1500, "default": 380, "kind": "float", "step": 5, "unit": "ms" },
+        { "name": "tapeRepeats", "id": 2, "label": "Repeats", "min": 0, "max": 0.96, "default": 0.48, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "tapeWowFlutter", "id": 3, "label": "Wow & Flutter", "min": 0, "max": 1, "default": 0.3, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "tapeAge", "id": 4, "label": "Tape Age", "min": 0, "max": 1, "default": 0.35, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "tapeBlend", "id": 5, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.42, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "tapeTrails", "id": 6, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 10,
       "key": "h9",
       "label": "Spatial H9",
+      "category": "Space",
       "params": [
-        { "name": "h9Mode", "id": 0, "min": 0, "max": 2, "default": 0, "kind": "choice" },
-        { "name": "h9Size", "id": 1, "min": 0, "max": 1, "default": 0.65, "kind": "float" },
-        { "name": "h9Decay", "id": 2, "min": 0.05, "max": 0.99, "default": 0.78, "kind": "float" },
-        { "name": "h9PitchAmount", "id": 3, "min": 0, "max": 1, "default": 0.55, "kind": "float" },
-        { "name": "h9ModDepth", "id": 4, "min": 0, "max": 1, "default": 0.45, "kind": "float" },
-        { "name": "h9ToneHz", "id": 5, "min": 1000, "max": 12000, "default": 6800, "kind": "float" },
-        { "name": "h9Blend", "id": 6, "min": 0, "max": 1, "default": 0.45, "kind": "float" },
-        { "name": "h9Trails", "id": 7, "min": 0, "max": 1, "default": 1, "kind": "bool" }
+        { "name": "h9Mode", "id": 0, "label": "H9 algorithm", "min": 0, "max": 2, "default": 0, "kind": "choice", "step": 1, "choices": ["Shimmer", "Blackhole", "Dual Pitch Delay"] },
+        { "name": "h9Size", "id": 1, "label": "Space Size", "min": 0, "max": 1, "default": 0.65, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "h9Decay", "id": 2, "label": "Decay", "min": 0.05, "max": 0.99, "default": 0.78, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "h9PitchAmount", "id": 3, "label": "Shimmer (+1o/+5th)", "min": 0, "max": 1, "default": 0.55, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "h9ModDepth", "id": 4, "label": "Orbital Mod", "min": 0, "max": 1, "default": 0.45, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "h9ToneHz", "id": 5, "label": "Tone (LPF)", "min": 1000, "max": 12000, "default": 6800, "kind": "float", "step": 100, "unit": "Hz" },
+        { "name": "h9Blend", "id": 6, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.45, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "h9Trails", "id": 7, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 11,
       "key": "looper",
       "label": "Looper",
+      "category": "Loop",
       "params": [
-        { "name": "looperSync", "id": 0, "min": 0, "max": 1, "default": 1, "kind": "bool" },
-        { "name": "looperDubFeedback", "id": 1, "min": 0.3, "max": 1, "default": 0.95, "kind": "float" },
-        { "name": "looperMix", "id": 2, "min": 0, "max": 1.5, "default": 1, "kind": "float" },
-        { "name": "looperTrack0Level", "id": 3, "min": 0, "max": 1.5, "default": 0.95, "kind": "float" },
-        { "name": "looperTrack0Rev", "id": 4, "min": 0, "max": 1, "default": 0, "kind": "bool" },
-        { "name": "looperTrack0Half", "id": 5, "min": 0, "max": 1, "default": 0, "kind": "bool" },
-        { "name": "looperTrack1Level", "id": 6, "min": 0, "max": 1.5, "default": 0.95, "kind": "float" },
-        { "name": "looperTrack1Rev", "id": 7, "min": 0, "max": 1, "default": 0, "kind": "bool" },
-        { "name": "looperTrack1Half", "id": 8, "min": 0, "max": 1, "default": 0, "kind": "bool" }
+        { "name": "looperSync", "id": 0, "label": "Sync", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 },
+        { "name": "looperDubFeedback", "id": 1, "label": "Dub Retention", "min": 0.3, "max": 1, "default": 0.95, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "looperMix", "id": 2, "label": "Looper Mix", "min": 0, "max": 1.5, "default": 1, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "looperTrack0Level", "id": 3, "label": "Track 1 Level", "min": 0, "max": 1.5, "default": 0.95, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "looperTrack0Rev", "id": 4, "label": "Track 1 Reverse", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+        { "name": "looperTrack0Half", "id": 5, "label": "Track 1 Half Speed", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+        { "name": "looperTrack1Level", "id": 6, "label": "Track 2 Level", "min": 0, "max": 1.5, "default": 0.95, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "looperTrack1Rev", "id": 7, "label": "Track 2 Reverse", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
+        { "name": "looperTrack1Half", "id": 8, "label": "Track 2 Half Speed", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 }
       ]
     },
     {
       "id": 12,
       "key": "peq",
       "label": "Parametric EQ",
+      "category": "Filter",
       "params": [
-        { "name": "peqBand0Freq", "id": 0, "min": 25, "max": 20000, "default": 110, "kind": "float" },
-        { "name": "peqBand0Gain", "id": 1, "min": -15, "max": 15, "default": 0, "kind": "float" },
-        { "name": "peqBand0Q", "id": 2, "min": 0.35, "max": 10, "default": 0.75, "kind": "float" },
-        { "name": "peqBand1Freq", "id": 3, "min": 25, "max": 20000, "default": 420, "kind": "float" },
-        { "name": "peqBand1Gain", "id": 4, "min": -15, "max": 15, "default": 0, "kind": "float" },
-        { "name": "peqBand1Q", "id": 5, "min": 0.35, "max": 10, "default": 1.4, "kind": "float" },
-        { "name": "peqBand2Freq", "id": 6, "min": 25, "max": 20000, "default": 1800, "kind": "float" },
-        { "name": "peqBand2Gain", "id": 7, "min": -15, "max": 15, "default": 0, "kind": "float" },
-        { "name": "peqBand2Q", "id": 8, "min": 0.35, "max": 10, "default": 1.4, "kind": "float" },
-        { "name": "peqBand3Freq", "id": 9, "min": 25, "max": 20000, "default": 4800, "kind": "float" },
-        { "name": "peqBand3Gain", "id": 10, "min": -15, "max": 15, "default": 0, "kind": "float" },
-        { "name": "peqBand3Q", "id": 11, "min": 0.35, "max": 10, "default": 0.75, "kind": "float" }
+        { "name": "peqBand0Freq", "id": 0, "label": "Low Shelf Freq", "min": 25, "max": 20000, "default": 110, "kind": "float", "step": 5, "unit": "Hz" },
+        { "name": "peqBand0Gain", "id": 1, "label": "Low Shelf Gain", "min": -15, "max": 15, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "peqBand0Q", "id": 2, "label": "Low Shelf Q", "min": 0.35, "max": 10, "default": 0.75, "kind": "float", "step": 0.05, "unit": "Q" },
+        { "name": "peqBand1Freq", "id": 3, "label": "Low-Mid Freq", "min": 25, "max": 20000, "default": 420, "kind": "float", "step": 5, "unit": "Hz" },
+        { "name": "peqBand1Gain", "id": 4, "label": "Low-Mid Gain", "min": -15, "max": 15, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "peqBand1Q", "id": 5, "label": "Low-Mid Q", "min": 0.35, "max": 10, "default": 1.4, "kind": "float", "step": 0.05, "unit": "Q" },
+        { "name": "peqBand2Freq", "id": 6, "label": "High-Mid Freq", "min": 25, "max": 20000, "default": 1800, "kind": "float", "step": 5, "unit": "Hz" },
+        { "name": "peqBand2Gain", "id": 7, "label": "High-Mid Gain", "min": -15, "max": 15, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "peqBand2Q", "id": 8, "label": "High-Mid Q", "min": 0.35, "max": 10, "default": 1.4, "kind": "float", "step": 0.05, "unit": "Q" },
+        { "name": "peqBand3Freq", "id": 9, "label": "High Shelf Freq", "min": 25, "max": 20000, "default": 4800, "kind": "float", "step": 5, "unit": "Hz" },
+        { "name": "peqBand3Gain", "id": 10, "label": "High Shelf Gain", "min": -15, "max": 15, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
+        { "name": "peqBand3Q", "id": 11, "label": "High Shelf Q", "min": 0.35, "max": 10, "default": 0.75, "kind": "float", "step": 0.05, "unit": "Q" }
       ]
     }
   ]

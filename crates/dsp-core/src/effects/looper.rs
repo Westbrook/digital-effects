@@ -21,15 +21,15 @@ const P_MIX: u8 = 2;
 // Track params: 3 + track*3 + {0: level, 1: reverse, 2: half}
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::boolean("looperSync", P_SYNC, true),
-    ParamSpec::float("looperDubFeedback", P_DUB_FB, 0.3, 1.0, 0.95),
-    ParamSpec::float("looperMix", P_MIX, 0.0, 1.5, 1.0),
-    ParamSpec::float("looperTrack0Level", 3, 0.0, 1.5, 0.95),
-    ParamSpec::boolean("looperTrack0Rev", 4, false),
-    ParamSpec::boolean("looperTrack0Half", 5, false),
-    ParamSpec::float("looperTrack1Level", 6, 0.0, 1.5, 0.95),
-    ParamSpec::boolean("looperTrack1Rev", 7, false),
-    ParamSpec::boolean("looperTrack1Half", 8, false),
+    ParamSpec::boolean("looperSync", P_SYNC, true).label("Sync"),
+    ParamSpec::float("looperDubFeedback", P_DUB_FB, 0.3, 1.0, 0.95).ui("Dub Retention", "%", 0.01),
+    ParamSpec::float("looperMix", P_MIX, 0.0, 1.5, 1.0).ui("Looper Mix", "%", 0.01),
+    ParamSpec::float("looperTrack0Level", 3, 0.0, 1.5, 0.95).ui("Track 1 Level", "%", 0.01),
+    ParamSpec::boolean("looperTrack0Rev", 4, false).label("Track 1 Reverse"),
+    ParamSpec::boolean("looperTrack0Half", 5, false).label("Track 1 Half Speed"),
+    ParamSpec::float("looperTrack1Level", 6, 0.0, 1.5, 0.95).ui("Track 2 Level", "%", 0.01),
+    ParamSpec::boolean("looperTrack1Rev", 7, false).label("Track 2 Reverse"),
+    ParamSpec::boolean("looperTrack1Half", 8, false).label("Track 2 Half Speed"),
 ];
 
 const MAX_LOOP_SECONDS: f32 = 30.0;

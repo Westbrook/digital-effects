@@ -14,10 +14,10 @@ const P_ENV: u8 = 2;
 const P_BLEND: u8 = 3;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("ringFreqHz", P_FREQ, 2.0, 1_200.0, 110.0),
-    ParamSpec::choice("ringWaveform", P_WAVE, 1, 0),
-    ParamSpec::float("ringEnvMod", P_ENV, 0.0, 1.0, 0.25),
-    ParamSpec::float("ringBlend", P_BLEND, 0.0, 1.0, 0.5),
+    ParamSpec::float("ringFreqHz", P_FREQ, 2.0, 1_200.0, 110.0).ui("Carrier Freq", "Hz", 1.0),
+    ParamSpec::choice("ringWaveform", P_WAVE, 1, 0).choices("Carrier waveform", &["Sine", "Triangle"]),
+    ParamSpec::float("ringEnvMod", P_ENV, 0.0, 1.0, 0.25).ui("Envelope Sweep", "%", 0.01),
+    ParamSpec::float("ringBlend", P_BLEND, 0.0, 1.0, 0.5).ui("Wet / Dry Blend", "%", 0.01),
 ];
 
 pub struct RingMod {

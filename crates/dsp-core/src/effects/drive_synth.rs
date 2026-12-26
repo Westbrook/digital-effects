@@ -14,10 +14,10 @@ const P_TONE: u8 = 2;
 const P_BLEND: u8 = 3;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::choice("driveMode", P_MODE, 2, 0),
-    ParamSpec::float("driveAmount", P_DRIVE, 0.0, 1.0, 0.45),
-    ParamSpec::float("driveToneHz", P_TONE, 600.0, 8_000.0, 3_200.0),
-    ParamSpec::float("driveBlend", P_BLEND, 0.0, 1.0, 0.55),
+    ParamSpec::choice("driveMode", P_MODE, 2, 0).choices("Drive mode", &["Warm OD", "Brass Fuzz", "Square Synth"]),
+    ParamSpec::float("driveAmount", P_DRIVE, 0.0, 1.0, 0.45).ui("Drive", "%", 0.01),
+    ParamSpec::float("driveToneHz", P_TONE, 600.0, 8_000.0, 3_200.0).ui("Tone (LPF)", "Hz", 50.0),
+    ParamSpec::float("driveBlend", P_BLEND, 0.0, 1.0, 0.55).ui("Clean / Wet Blend", "%", 0.01),
 ];
 
 #[inline(always)]

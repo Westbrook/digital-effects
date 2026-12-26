@@ -19,11 +19,11 @@ const P_BLEND: u8 = 3;
 const P_TRAILS: u8 = 4;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("delayTimeMs", P_TIME, 40.0, 1_500.0, 350.0),
-    ParamSpec::float("delayFeedback", P_FEEDBACK, 0.0, 0.92, 0.42),
-    ParamSpec::float("delayToneHz", P_TONE, 1_000.0, 12_000.0, 4_500.0),
-    ParamSpec::float("delayBlend", P_BLEND, 0.0, 1.0, 0.35),
-    ParamSpec::boolean("delayTrails", P_TRAILS, true),
+    ParamSpec::float("delayTimeMs", P_TIME, 40.0, 1_500.0, 350.0).ui("Delay Time", "ms", 5.0),
+    ParamSpec::float("delayFeedback", P_FEEDBACK, 0.0, 0.92, 0.42).ui("Feedback", "%", 0.01),
+    ParamSpec::float("delayToneHz", P_TONE, 1_000.0, 12_000.0, 4_500.0).ui("Analog Tone", "Hz", 100.0),
+    ParamSpec::float("delayBlend", P_BLEND, 0.0, 1.0, 0.35).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::boolean("delayTrails", P_TRAILS, true).label("Trails"),
 ];
 
 const MAX_DELAY_SEC: f32 = 1.5;

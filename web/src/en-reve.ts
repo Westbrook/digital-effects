@@ -12,6 +12,7 @@ import '@en-reve/elements/define/command-palette.js';
 import '@en-reve/elements/define/file-upload.js';
 import '@en-reve/elements/define/icon.js';
 import '@en-reve/elements/define/progress-bar.js';
+import '@en-reve/elements/define/qr-code.js';
 import '@en-reve/elements/define/select.js';
 import '@en-reve/elements/define/select-option.js';
 import '@en-reve/elements/define/slider.js';

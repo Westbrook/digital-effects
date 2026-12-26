@@ -16,9 +16,9 @@ const P_BLEND: u8 = 1;
 const P_TONE: u8 = 2;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("pitchSemitones", P_SEMITONES, -24.0, 12.0, -12.0),
-    ParamSpec::float("pitchBlend", P_BLEND, 0.0, 1.0, 0.5),
-    ParamSpec::float("pitchToneHz", P_TONE, 600.0, 14_000.0, 6_000.0),
+    ParamSpec::float("pitchSemitones", P_SEMITONES, -24.0, 12.0, -12.0).ui("Pitch Shift", "st", 0.5),
+    ParamSpec::float("pitchBlend", P_BLEND, 0.0, 1.0, 0.5).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::float("pitchToneHz", P_TONE, 600.0, 14_000.0, 6_000.0).ui("Voice Tone (LPF)", "Hz", 100.0),
 ];
 
 const WINDOW_UPDATE_INTERVAL: usize = 64;

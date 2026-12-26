@@ -14,7 +14,7 @@ pub mod conditioning;
 pub mod dsp;
 pub mod effects;
 
-use conditioning::{db_to_linear, HighPassFilter, NoiseGate, SafetyLimiter};
+use conditioning::{db_to_linear, AntiFeedbackFilter, HighPassFilter, NoiseGate, SafetyLimiter};
 use dsp::Smoother;
 pub use effects::{Effect, EffectId, EffectSpec, ParamKind, ParamSpec, EFFECT_SPECS, NUM_EFFECTS};
 use effects::{
@@ -37,17 +37,21 @@ pub mod engine_param {
     pub const GATE_ENABLED: u8 = 4;
     pub const BYPASS: u8 = 5;
     pub const PANIC_MUTE: u8 = 6;
+    pub const FEEDBACK_GUARD_ENABLED: u8 = 7;
+    pub const FEEDBACK_SENSITIVITY: u8 = 8;
 }
 
 /// Engine-level parameters (exported to the schema under the pseudo effect id 255).
 pub const ENGINE_PARAMS: &[ParamSpec] = &[
-    ParamSpec::float("inputTrimDb", engine_param::INPUT_TRIM_DB, -24.0, 24.0, 0.0),
-    ParamSpec::float("outputGainDb", engine_param::OUTPUT_GAIN_DB, -60.0, 12.0, 0.0),
-    ParamSpec::float("hpfHz", engine_param::HPF_HZ, 20.0, 300.0, 50.0),
-    ParamSpec::float("gateThresholdDb", engine_param::GATE_THRESHOLD_DB, -90.0, -6.0, -55.0),
-    ParamSpec::boolean("gateEnabled", engine_param::GATE_ENABLED, true),
-    ParamSpec::boolean("bypass", engine_param::BYPASS, false),
-    ParamSpec::boolean("panicMute", engine_param::PANIC_MUTE, false),
+    ParamSpec::float("inputTrimDb", engine_param::INPUT_TRIM_DB, -24.0, 24.0, 0.0).ui("Input Trim", "dB", 0.5),
+    ParamSpec::float("outputGainDb", engine_param::OUTPUT_GAIN_DB, -60.0, 12.0, 0.0).ui("Monitor Gain", "dB", 0.5),
+    ParamSpec::float("hpfHz", engine_param::HPF_HZ, 20.0, 300.0, 50.0).ui("High-Pass Filter", "Hz", 5.0),
+    ParamSpec::float("gateThresholdDb", engine_param::GATE_THRESHOLD_DB, -90.0, -6.0, -55.0).ui("Gate Threshold", "dB", 1.0),
+    ParamSpec::boolean("gateEnabled", engine_param::GATE_ENABLED, true).label("Noise Gate"),
+    ParamSpec::boolean("bypass", engine_param::BYPASS, false).label("Bypass All"),
+    ParamSpec::boolean("panicMute", engine_param::PANIC_MUTE, false).label("Panic Mute"),
+    ParamSpec::boolean("feedbackGuardEnabled", engine_param::FEEDBACK_GUARD_ENABLED, false).label("Anti-Feedback Guard"),
+    ParamSpec::float("feedbackSensitivity", engine_param::FEEDBACK_SENSITIVITY, 0.0, 1.0, 0.5).ui("Notch Sensitivity", "%", 0.01),
 ];
 
 /// Input conditioning → reorderable effect chain → safety limiter.
@@ -56,6 +60,7 @@ pub struct DspEngine {
     input_trim: Smoother,
     output_gain: Smoother,
     hpf: HighPassFilter,
+    feedback_guard: AntiFeedbackFilter,
     gate: NoiseGate,
     gate_enabled: bool,
     limiter: SafetyLimiter,
@@ -114,6 +119,7 @@ impl DspEngine {
             input_trim: Smoother::new(1.0, 5.0, sr),
             output_gain: Smoother::new(1.0, 5.0, sr),
             hpf: HighPassFilter::new(sr, 50.0),
+            feedback_guard: AntiFeedbackFilter::new(sr),
             gate: NoiseGate::new(sr),
             gate_enabled: true,
             limiter: SafetyLimiter::new(sr),
@@ -183,6 +189,8 @@ impl DspEngine {
             engine_param::GATE_ENABLED => self.set_gate_enabled(value >= 0.5),
             engine_param::BYPASS => self.set_bypass(value >= 0.5),
             engine_param::PANIC_MUTE => self.set_panic_mute(value >= 0.5),
+            engine_param::FEEDBACK_GUARD_ENABLED => self.set_feedback_guard_enabled(value >= 0.5),
+            engine_param::FEEDBACK_SENSITIVITY => self.set_feedback_sensitivity(value),
             _ => {}
         }
     }
@@ -205,6 +213,26 @@ impl DspEngine {
 
     pub fn set_gate_enabled(&mut self, enabled: bool) {
         self.gate_enabled = enabled;
+    }
+
+    pub fn set_feedback_guard_enabled(&mut self, enabled: bool) {
+        self.feedback_guard.set_enabled(enabled);
+    }
+
+    pub fn set_feedback_sensitivity(&mut self, sens: f32) {
+        self.feedback_guard.set_sensitivity(sens);
+    }
+
+    pub fn clear_notches(&mut self) {
+        self.feedback_guard.clear_notches();
+    }
+
+    pub fn notch_count(&self) -> u32 {
+        self.feedback_guard.notch_count()
+    }
+
+    pub fn notch_freq(&self, idx: u32) -> f32 {
+        self.feedback_guard.notch_freq(idx)
     }
 
     pub fn set_bypass(&mut self, bypass: bool) {
@@ -272,6 +300,7 @@ impl DspEngine {
 
     pub fn reset(&mut self) {
         self.hpf.reset();
+        self.feedback_guard.reset();
         self.gate.reset();
         self.limiter.reset();
         self.panic_kill_wet();
@@ -297,7 +326,7 @@ impl DspEngine {
             let mut work = core::mem::take(&mut self.work);
             let buf = &mut work[..n];
 
-            // Stage 1: trim, meter, high-pass, gate.
+            // Stage 1: trim, meter, high-pass, anti-feedback notch bank, gate.
             let silent = self.panic_mute;
             for (i, w) in buf.iter_mut().enumerate() {
                 let x = input[start + i];
@@ -311,7 +340,8 @@ impl DspEngine {
                     trimmed
                 } else {
                     let hp = self.hpf.process(trimmed);
-                    if self.gate_enabled { self.gate.process(hp) } else { hp }
+                    let guarded = self.feedback_guard.process(hp);
+                    if self.gate_enabled { self.gate.process(guarded) } else { guarded }
                 };
             }
 
@@ -555,6 +585,19 @@ pub extern "C" fn dsp_get_clipped() -> i32 {
 #[no_mangle]
 pub extern "C" fn dsp_get_gate_open() -> i32 {
     unsafe { (*core::ptr::addr_of!(ENGINE)).as_ref().map_or(1, |e| if e.gate_open { 1 } else { 0 }) }
+}
+
+#[no_mangle]
+pub extern "C" fn dsp_clear_notches() {
+    unsafe { with_engine(|e| e.clear_notches()); }
+}
+#[no_mangle]
+pub extern "C" fn dsp_get_notch_count() -> u32 {
+    unsafe { read_engine(0, |e| e.notch_count()) }
+}
+#[no_mangle]
+pub extern "C" fn dsp_get_notch_freq(idx: u32) -> f32 {
+    unsafe { read_engine(0.0, |e| e.notch_freq(idx)) }
 }
 
 // ============================================================================

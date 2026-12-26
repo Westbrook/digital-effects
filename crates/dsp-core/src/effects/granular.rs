@@ -25,14 +25,26 @@ const P_FREEZE: u8 = 6;
 const P_TRAILS: u8 = 7;
 
 pub const PARAMS: &[ParamSpec] = &[
-    ParamSpec::choice("granularMode", P_MODE, 7, 0),
-    ParamSpec::float("granularBlend", P_BLEND, 0.0, 1.0, 0.5),
-    ParamSpec::float("granularFeedback", P_FEEDBACK, 0.0, 0.95, 0.4),
-    ParamSpec::float("granularDelayPitch", P_DELAY_PITCH, 0.0, 1.0, 0.35),
-    ParamSpec::float("granularParam", P_PARAM, 0.0, 1.0, 0.5),
-    ParamSpec::float("granularChop", P_CHOP, 0.0, 1.0, 0.35),
-    ParamSpec::boolean("granularFreeze", P_FREEZE, false),
-    ParamSpec::boolean("granularTrails", P_TRAILS, true),
+    ParamSpec::choice("granularMode", P_MODE, 7, 0).choices(
+        "Granular mode",
+        &[
+            "Delay + Density",
+            "Delay + LFO",
+            "Delay + Reverse",
+            "Delay + Rnd Pitch",
+            "Delay + Random",
+            "Pitch + Detune",
+            "Pitch + LFO",
+            "Pitch + Density",
+        ],
+    ),
+    ParamSpec::float("granularBlend", P_BLEND, 0.0, 1.0, 0.5).ui("Wet / Dry Blend", "%", 0.01),
+    ParamSpec::float("granularFeedback", P_FEEDBACK, 0.0, 0.95, 0.4).ui("Feedback", "%", 0.01),
+    ParamSpec::float("granularDelayPitch", P_DELAY_PITCH, 0.0, 1.0, 0.35).ui("Delay / Pitch", "%", 0.01),
+    ParamSpec::float("granularParam", P_PARAM, 0.0, 1.0, 0.5).ui("Mode Param", "%", 0.01),
+    ParamSpec::float("granularChop", P_CHOP, 0.0, 1.0, 0.35).ui("Chop / Auto-Freeze", "%", 0.01),
+    ParamSpec::boolean("granularFreeze", P_FREEZE, false).label("Freeze"),
+    ParamSpec::boolean("granularTrails", P_TRAILS, true).label("Trails"),
 ];
 
 const MAX_GRAINS: usize = 8;
