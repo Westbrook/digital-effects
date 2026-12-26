@@ -22,6 +22,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Rust (wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build WASM DSP core
+        run: |
+          cargo build --target wasm32-unknown-unknown --release
+          mkdir -p web/public
+          cp target/wasm32-unknown-unknown/release/dsp_core.wasm web/public/dsp_core.wasm
+          test -s web/public/dsp_core.wasm
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -44,6 +59,7 @@ jobs:
         run: |
           BASE_CLEAN="${PAGES_BASE_PATH%/}"
           VITE_BASE="${BASE_CLEAN}/" npm run build
+          test -s dist/dsp_core.wasm
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
