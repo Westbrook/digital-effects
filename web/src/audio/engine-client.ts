@@ -597,6 +597,30 @@ export class DspEngineClient {
     this.setParam('looperTrack1Rev', preset.looper.track1Rev);
     this.setParam('looperTrack0Half', preset.looper.track0Half);
     this.setParam('looperTrack1Half', preset.looper.track1Half);
+
+    this.setEffectBypass(13, preset.envFilter.bypassed);
+    this.setParam('envFilterMode', preset.envFilter.mode);
+    this.setParam('envFilterDir', preset.envFilter.dir);
+    this.setParam('envFilterSens', preset.envFilter.sens);
+    this.setParam('envFilterFreqHz', preset.envFilter.freqHz);
+    this.setParam('envFilterRes', preset.envFilter.res);
+    this.setParam('envFilterDecayMs', preset.envFilter.decayMs);
+    this.setParam('envFilterBlend', preset.envFilter.blend);
+
+    this.setEffectBypass(14, preset.bitcrusher.bypassed);
+    this.setParam('crushMode', preset.bitcrusher.mode);
+    this.setParam('crushBits', preset.bitcrusher.bits);
+    this.setParam('crushRate', preset.bitcrusher.rate);
+    this.setParam('crushDrive', preset.bitcrusher.drive);
+    this.setParam('crushToneHz', preset.bitcrusher.toneHz);
+    this.setParam('crushBlend', preset.bitcrusher.blend);
+
+    this.setEffectBypass(15, preset.swell.bypassed);
+    this.setParam('swellCurve', preset.swell.curve);
+    this.setParam('swellAttackMs', preset.swell.attackMs);
+    this.setParam('swellSens', preset.swell.sens);
+    this.setParam('swellReleaseMs', preset.swell.releaseMs);
+    this.setParam('swellBlend', preset.swell.blend);
   }
 
   triggerLoopbackProbe(): void {

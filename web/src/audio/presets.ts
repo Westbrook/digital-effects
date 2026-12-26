@@ -1,4 +1,4 @@
-export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type EffectIdNum = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
 
 export const GRANULAR_MODES = [
   'Delay + Density',
@@ -45,7 +45,12 @@ export interface MacroTarget {
     | 'h9ModDepth'
     | 'h9Blend'
     | 'looperMix'
-    | 'looperDubFeedback';
+    | 'looperDubFeedback'
+    | 'envFilterFreqHz'
+    | 'envFilterRes'
+    | 'crushBits'
+    | 'crushRate'
+    | 'swellAttackMs';
   label: string;
   min: number;
   max: number;
@@ -62,6 +67,11 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'ringFreqHz', label: 'Ring Mod Freq (Hz)', min: 15, max: 800 },
   { param: 'ringBlend', label: 'Ring Mod Blend', min: 0, max: 1 },
   { param: 'driveAmount', label: 'Drive / Fuzz Amount', min: 0, max: 1 },
+  { param: 'envFilterFreqHz', label: 'Env Filter Cutoff (Hz)', min: 80, max: 2500 },
+  { param: 'envFilterRes', label: 'Env Filter Resonance (Q)', min: 0.6, max: 8.0 },
+  { param: 'crushBits', label: 'Bitcrusher Depth (bit)', min: 2, max: 16 },
+  { param: 'crushRate', label: 'Bitcrusher Downsample (x)', min: 1, max: 32 },
+  { param: 'swellAttackMs', label: 'Auto-Swell Attack (ms)', min: 20, max: 2500 },
   { param: 'modRateHz', label: 'Modulation Rate (Hz)', min: 0.1, max: 8.0 },
   { param: 'delayTimeMs', label: 'Delay Time (ms)', min: 40, max: 1500 },
   { param: 'delayFeedback', label: 'Delay Feedback', min: 0, max: 0.92 },
@@ -81,23 +91,9 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'reverbBlend', label: 'Reverb Blend', min: 0, max: 0.9 },
 ];
 
-export type ChainOrder13 = [
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-  EffectIdNum,
-];
+export type ChainOrder13 = EffectIdNum[];
 
-export const DEFAULT_CHAIN_ORDER: ChainOrder13 = [4, 5, 12, 0, 6, 1, 7, 8, 9, 3, 2, 10, 11];
+export const DEFAULT_CHAIN_ORDER: ChainOrder13 = [4, 15, 13, 5, 12, 0, 6, 14, 1, 7, 8, 9, 3, 2, 10, 11];
 
 export interface ParametricBandConfig {
   freqHz: number;
@@ -174,6 +170,33 @@ export interface RigPreset {
     track0Half: boolean;
     track1Half: boolean;
   };
+  envFilter: {
+    bypassed: boolean;
+    mode: number;
+    dir: number;
+    sens: number;
+    freqHz: number;
+    res: number;
+    decayMs: number;
+    blend: number;
+  };
+  bitcrusher: {
+    bypassed: boolean;
+    mode: number;
+    bits: number;
+    rate: number;
+    drive: number;
+    toneHz: number;
+    blend: number;
+  };
+  swell: {
+    bypassed: boolean;
+    curve: number;
+    attackMs: number;
+    sens: number;
+    releaseMs: number;
+    blend: number;
+  };
   macroX: MacroTarget['param'];
   macroY: MacroTarget['param'];
 }
@@ -239,6 +262,33 @@ const baseBlocks = () => ({
     track1Rev: false,
     track0Half: false,
     track1Half: false,
+  },
+  envFilter: {
+    bypassed: true,
+    mode: 0,
+    dir: 0,
+    sens: 0.62,
+    freqHz: 280,
+    res: 3.2,
+    decayMs: 180,
+    blend: 0.85,
+  },
+  bitcrusher: {
+    bypassed: true,
+    mode: 0,
+    bits: 7,
+    rate: 6,
+    drive: 0.25,
+    toneHz: 5200,
+    blend: 0.55,
+  },
+  swell: {
+    bypassed: true,
+    curve: 2,
+    attackMs: 420,
+    sens: 0.62,
+    releaseMs: 260,
+    blend: 1.0,
   },
 });
 
@@ -415,17 +465,82 @@ export const DEFAULT_PRESETS: RigPreset[] = [
     macroX: 'reverbBlend',
     macroY: 'granularBlend',
   },
+  {
+    ...baseBlocks(),
+    id: 'mutron-funk',
+    name: 'Mutron Funk',
+    tag: 'Auto-Wah',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    envFilter: {
+      bypassed: false,
+      mode: 0,
+      dir: 0,
+      sens: 0.72,
+      freqHz: 240,
+      res: 4.2,
+      decayMs: 145,
+      blend: 0.92,
+    },
+    reverb: { bypassed: false, decay: 0.36, damping: 0.55, preDelayMs: 12, modDepth: 0.12, blend: 0.2, trails: true },
+    macroX: 'envFilterFreqHz',
+    macroY: 'envFilterRes',
+  },
+  {
+    ...baseBlocks(),
+    id: 'bowed-brass-pad',
+    name: 'Bowed Brass Pad',
+    tag: 'Swell+H9',
+    chainOrder: [...DEFAULT_CHAIN_ORDER],
+    swell: {
+      bypassed: false,
+      curve: 2,
+      attackMs: 560,
+      sens: 0.68,
+      releaseMs: 320,
+      blend: 1.0,
+    },
+    reverb: { bypassed: true, decay: 0.5, damping: 0.4, preDelayMs: 20, modDepth: 0.2, blend: 0.25, trails: true },
+    spatialH9: {
+      bypassed: false,
+      mode: 0,
+      size: 0.72,
+      decay: 0.84,
+      pitchAmount: 0.55,
+      modDepth: 0.48,
+      toneHz: 6000,
+      blend: 0.48,
+      trails: true,
+    },
+    macroX: 'swellAttackMs',
+    macroY: 'h9Decay',
+  },
 ];
 
 const STORAGE_KEY = 'trombone-dsp-presets-v6';
+
+function migratePreset(p: Partial<RigPreset>, fallback: RigPreset): RigPreset {
+  const base = baseBlocks();
+  const order: EffectIdNum[] = Array.isArray(p.chainOrder) ? [...p.chainOrder] : [...DEFAULT_CHAIN_ORDER];
+  for (const id of DEFAULT_CHAIN_ORDER) {
+    if (!order.includes(id)) order.push(id);
+  }
+  return {
+    ...fallback,
+    ...p,
+    chainOrder: order,
+    envFilter: { ...base.envFilter, ...(p.envFilter ?? {}) },
+    bitcrusher: { ...base.bitcrusher, ...(p.bitcrusher ?? {}) },
+    swell: { ...base.swell, ...(p.swell ?? {}) },
+  };
+}
 
 export function loadPresets(): RigPreset[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_PRESETS);
-    const parsed = JSON.parse(raw) as RigPreset[];
-    if (Array.isArray(parsed) && parsed.length === DEFAULT_PRESETS.length) {
-      return parsed;
+    const parsed = JSON.parse(raw) as Partial<RigPreset>[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return DEFAULT_PRESETS.map((def, i) => (parsed[i] ? migratePreset(parsed[i], def) : structuredClone(def)));
     }
   } catch {
     // ignore corrupted storage

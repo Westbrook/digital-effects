@@ -66,6 +66,10 @@ export function formatSchemaValue(p: SchemaParam, value: number): string {
       return step < 1 ? `${value.toFixed(1)} dB` : `${Math.round(value)} dB`;
     case 'Q':
       return value.toFixed(2);
+    case 'bit':
+      return `${value.toFixed(step < 1 ? 1 : 0)} bit`;
+    case 'x':
+      return `${value.toFixed(step < 1 ? 1 : 0)}x`;
     default:
       return step < 0.1 ? value.toFixed(2) : step < 1 ? value.toFixed(1) : `${Math.round(value)}`;
   }
@@ -157,6 +161,30 @@ const RIG_ACCESSORS: Record<string, RigAccessor> = {
   h9ToneHz: { get: (r) => r.spatialH9.toneHz, set: (r, v) => { r.spatialH9.toneHz = Number(v); } },
   h9Blend: { get: (r) => r.spatialH9.blend, set: (r, v) => { r.spatialH9.blend = Number(v); } },
   h9Trails: { get: (r) => r.spatialH9.trails, set: (r, v) => { r.spatialH9.trails = Boolean(v); } },
+
+  // 13: Envelope Filter / Auto-Wah
+  envFilterMode: { get: (r) => r.envFilter.mode, set: (r, v) => { r.envFilter.mode = Number(v); } },
+  envFilterDir: { get: (r) => r.envFilter.dir, set: (r, v) => { r.envFilter.dir = Number(v); } },
+  envFilterSens: { get: (r) => r.envFilter.sens, set: (r, v) => { r.envFilter.sens = Number(v); } },
+  envFilterFreqHz: { get: (r) => r.envFilter.freqHz, set: (r, v) => { r.envFilter.freqHz = Number(v); } },
+  envFilterRes: { get: (r) => r.envFilter.res, set: (r, v) => { r.envFilter.res = Number(v); } },
+  envFilterDecayMs: { get: (r) => r.envFilter.decayMs, set: (r, v) => { r.envFilter.decayMs = Number(v); } },
+  envFilterBlend: { get: (r) => r.envFilter.blend, set: (r, v) => { r.envFilter.blend = Number(v); } },
+
+  // 14: Bitcrusher / Lo-Fi
+  crushMode: { get: (r) => r.bitcrusher.mode, set: (r, v) => { r.bitcrusher.mode = Number(v); } },
+  crushBits: { get: (r) => r.bitcrusher.bits, set: (r, v) => { r.bitcrusher.bits = Number(v); } },
+  crushRate: { get: (r) => r.bitcrusher.rate, set: (r, v) => { r.bitcrusher.rate = Number(v); } },
+  crushDrive: { get: (r) => r.bitcrusher.drive, set: (r, v) => { r.bitcrusher.drive = Number(v); } },
+  crushToneHz: { get: (r) => r.bitcrusher.toneHz, set: (r, v) => { r.bitcrusher.toneHz = Number(v); } },
+  crushBlend: { get: (r) => r.bitcrusher.blend, set: (r, v) => { r.bitcrusher.blend = Number(v); } },
+
+  // 15: Auto-Swell / Slow Gear
+  swellCurve: { get: (r) => r.swell.curve, set: (r, v) => { r.swell.curve = Number(v); } },
+  swellAttackMs: { get: (r) => r.swell.attackMs, set: (r, v) => { r.swell.attackMs = Number(v); } },
+  swellSens: { get: (r) => r.swell.sens, set: (r, v) => { r.swell.sens = Number(v); } },
+  swellReleaseMs: { get: (r) => r.swell.releaseMs, set: (r, v) => { r.swell.releaseMs = Number(v); } },
+  swellBlend: { get: (r) => r.swell.blend, set: (r, v) => { r.swell.blend = Number(v); } },
 };
 
 export function readRigParam(rig: RigPreset, name: string, fallback: number): number | boolean {

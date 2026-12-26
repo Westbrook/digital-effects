@@ -198,6 +198,48 @@
         { "name": "peqBand3Gain", "id": 10, "label": "High Shelf Gain", "min": -15, "max": 15, "default": 0, "kind": "float", "step": 0.5, "unit": "dB" },
         { "name": "peqBand3Q", "id": 11, "label": "High Shelf Q", "min": 0.35, "max": 10, "default": 0.75, "kind": "float", "step": 0.05, "unit": "Q" }
       ]
+    },
+    {
+      "id": 13,
+      "key": "envFilter",
+      "label": "Envelope Filter",
+      "category": "Filter",
+      "params": [
+        { "name": "envFilterMode", "id": 0, "label": "Filter mode", "min": 0, "max": 2, "default": 0, "kind": "choice", "step": 1, "choices": ["LP", "BP", "HP"] },
+        { "name": "envFilterDir", "id": 1, "label": "Sweep direction", "min": 0, "max": 1, "default": 0, "kind": "choice", "step": 1, "choices": ["Up", "Down"] },
+        { "name": "envFilterSens", "id": 2, "label": "Sensitivity", "min": 0, "max": 1, "default": 0.62, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "envFilterFreqHz", "id": 3, "label": "Base Cutoff", "min": 80, "max": 2500, "default": 280, "kind": "float", "step": 10, "unit": "Hz" },
+        { "name": "envFilterRes", "id": 4, "label": "Resonance", "min": 0.6, "max": 8, "default": 3.2, "kind": "float", "step": 0.1, "unit": "Q" },
+        { "name": "envFilterDecayMs", "id": 5, "label": "Envelope Decay", "min": 30, "max": 800, "default": 180, "kind": "float", "step": 5, "unit": "ms" },
+        { "name": "envFilterBlend", "id": 6, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.85, "kind": "float", "step": 0.01, "unit": "%" }
+      ]
+    },
+    {
+      "id": 14,
+      "key": "bitcrusher",
+      "label": "Bitcrusher",
+      "category": "Texture",
+      "params": [
+        { "name": "crushMode", "id": 0, "label": "Lo-Fi mode", "min": 0, "max": 2, "default": 0, "kind": "choice", "step": 1, "choices": ["Crush", "Fold", "Tape Lo-Fi"] },
+        { "name": "crushBits", "id": 1, "label": "Bit Depth", "min": 2, "max": 16, "default": 7, "kind": "float", "step": 0.5, "unit": "bit" },
+        { "name": "crushRate", "id": 2, "label": "Downsample", "min": 1, "max": 32, "default": 6, "kind": "float", "step": 0.5, "unit": "x" },
+        { "name": "crushDrive", "id": 3, "label": "Pre-Drive", "min": 0, "max": 1, "default": 0.25, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "crushToneHz", "id": 4, "label": "Warmth (LPF)", "min": 600, "max": 16000, "default": 5200, "kind": "float", "step": 100, "unit": "Hz" },
+        { "name": "crushBlend", "id": 5, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 0.55, "kind": "float", "step": 0.01, "unit": "%" }
+      ]
+    },
+    {
+      "id": 15,
+      "key": "swell",
+      "label": "Auto-Swell",
+      "category": "Dynamics",
+      "params": [
+        { "name": "swellCurve", "id": 0, "label": "Swell curve", "min": 0, "max": 2, "default": 2, "kind": "choice", "step": 1, "choices": ["Linear", "Exp", "S-Curve"] },
+        { "name": "swellAttackMs", "id": 1, "label": "Attack Time", "min": 20, "max": 2500, "default": 420, "kind": "float", "step": 10, "unit": "ms" },
+        { "name": "swellSens", "id": 2, "label": "Sensitivity", "min": 0, "max": 1, "default": 0.62, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "swellReleaseMs", "id": 3, "label": "Reset Release", "min": 40, "max": 1200, "default": 260, "kind": "float", "step": 10, "unit": "ms" },
+        { "name": "swellBlend", "id": 4, "label": "Wet / Dry Blend", "min": 0, "max": 1, "default": 1, "kind": "float", "step": 0.01, "unit": "%" }
+      ]
     }
   ]
 }

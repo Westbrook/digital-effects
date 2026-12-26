@@ -18,10 +18,10 @@ use conditioning::{db_to_linear, AntiFeedbackFilter, HighPassFilter, NoiseGate, 
 use dsp::Smoother;
 pub use effects::{Effect, EffectId, EffectSpec, ParamKind, ParamSpec, EFFECT_SPECS, NUM_EFFECTS};
 use effects::{
-    compressor::Compressor, delay::Delay, drive_synth::DriveSynth, granular::GranularDelay,
-    looper::Looper, modulation::Modulation, parametric_eq::ParametricEq,
-    pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod, spatial_h9::SpatialH9,
-    tape_delay::TapeDelay, tone_eq::ToneEq,
+    bitcrusher::Bitcrusher, compressor::Compressor, delay::Delay, drive_synth::DriveSynth,
+    env_filter::EnvFilter, granular::GranularDelay, looper::Looper, modulation::Modulation,
+    parametric_eq::ParametricEq, pitch_octave::PitchOctave, reverb::Reverb, ring_mod::RingMod,
+    spatial_h9::SpatialH9, swell::AutoSwell, tape_delay::TapeDelay, tone_eq::ToneEq,
 };
 
 pub const MAX_BLOCK_SIZE: usize = 1024;
@@ -70,10 +70,13 @@ pub struct DspEngine {
 
     pub chain_order: [EffectId; NUM_EFFECTS],
     pub compressor: Compressor,
+    pub swell: AutoSwell,
+    pub env_filter: EnvFilter,
     pub tone_eq: ToneEq,
     pub parametric_eq: ParametricEq,
     pub pitch_octave: PitchOctave,
     pub drive_synth: DriveSynth,
+    pub bitcrusher: Bitcrusher,
     pub ring_mod: RingMod,
     pub modulation: Modulation,
     pub delay: Delay,
@@ -98,10 +101,13 @@ impl DspEngine {
         let mut chain_order = [EffectId::Compressor; NUM_EFFECTS];
         let default_order = [
             EffectId::Compressor,
+            EffectId::Swell,
+            EffectId::EnvFilter,
             EffectId::ToneEq,
             EffectId::ParametricEq,
             EffectId::PitchOctave,
             EffectId::DriveSynth,
+            EffectId::Bitcrusher,
             EffectId::RingMod,
             EffectId::Modulation,
             EffectId::Delay,
@@ -128,10 +134,13 @@ impl DspEngine {
             work: vec![0.0; MAX_BLOCK_SIZE].into_boxed_slice(),
             chain_order,
             compressor: Compressor::new(sr),
+            swell: AutoSwell::new(sr),
+            env_filter: EnvFilter::new(sr),
             tone_eq: ToneEq::new(sr),
             parametric_eq: ParametricEq::new(sr),
             pitch_octave: PitchOctave::new(sr),
             drive_synth: DriveSynth::new(sr),
+            bitcrusher: Bitcrusher::new(sr),
             ring_mod: RingMod::new(sr),
             modulation: Modulation::new(sr),
             delay: Delay::new(sr),
@@ -165,6 +174,9 @@ impl DspEngine {
             EffectId::SpatialH9 => &mut self.spatial_h9,
             EffectId::Looper => &mut self.looper,
             EffectId::ParametricEq => &mut self.parametric_eq,
+            EffectId::EnvFilter => &mut self.env_filter,
+            EffectId::Bitcrusher => &mut self.bitcrusher,
+            EffectId::Swell => &mut self.swell,
         }
     }
 

@@ -10,9 +10,11 @@
 //! the AudioWorklet parameter table are generated from this registry, so nothing else in the
 //! Rust/worklet plumbing needs to change.
 
+pub mod bitcrusher;
 pub mod compressor;
 pub mod delay;
 pub mod drive_synth;
+pub mod env_filter;
 pub mod granular;
 pub mod looper;
 pub mod modulation;
@@ -21,6 +23,7 @@ pub mod pitch_octave;
 pub mod reverb;
 pub mod ring_mod;
 pub mod spatial_h9;
+pub mod swell;
 pub mod tape_delay;
 pub mod tone_eq;
 
@@ -214,4 +217,7 @@ register_effects! {
     SpatialH9    = 10 => spatial_h9,    "h9",         "Spatial H9",       "Space";
     Looper       = 11 => looper,        "looper",     "Looper",           "Loop";
     ParametricEq = 12 => parametric_eq, "peq",        "Parametric EQ",    "Filter";
+    EnvFilter    = 13 => env_filter,    "envFilter",  "Envelope Filter",  "Filter";
+    Bitcrusher   = 14 => bitcrusher,    "bitcrusher", "Bitcrusher",       "Texture";
+    Swell        = 15 => swell,         "swell",      "Auto-Swell",       "Dynamics";
 }

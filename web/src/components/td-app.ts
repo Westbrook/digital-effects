@@ -493,7 +493,7 @@ export class TdApp extends LitElement {
       },
       {
         action: 'rack:show-all',
-        label: s.showAll ? 'Effects Rack: Active Only' : 'Effects Rack: Show All 13',
+        label: s.showAll ? 'Effects Rack: Active Only' : `Effects Rack: Show All ${rig.chainOrder.length}`,
         keywords: ['filter', 'all', 'modules', 'rack'],
       },
       {
@@ -681,7 +681,7 @@ export class TdApp extends LitElement {
       </header>
 
       <en-tooltip for="btn-bypass" warmup-group="cmd-bar" arrow>
-        <span slot="content">Bypass all 13 effects and pass dry input straight through (B)</span>
+        <span slot="content">Bypass all ${s.effectCount} effects and pass dry input straight through (B)</span>
       </en-tooltip>
       <en-tooltip for="btn-kill-wet" warmup-group="cmd-bar" arrow>
         <span slot="content">Flush all delay, reverb, and granular tails to silence without stopping the Looper (K)</span>

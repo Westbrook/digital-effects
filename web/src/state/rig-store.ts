@@ -50,6 +50,9 @@ export const EFFECT_NAMES: Record<EffectIdNum, string> = {
   10: 'Spatial H9',
   11: 'Looper',
   12: 'Parametric EQ',
+  13: 'Envelope Filter',
+  14: 'Bitcrusher',
+  15: 'Auto-Swell',
 };
 
 export const EFFECT_SHORT_NAMES: Record<EffectIdNum, string> = {
@@ -66,6 +69,9 @@ export const EFFECT_SHORT_NAMES: Record<EffectIdNum, string> = {
   10: 'H9 Space',
   11: 'Looper',
   12: 'Para EQ',
+  13: 'Auto-Wah',
+  14: 'Lo-Fi',
+  15: 'Swell',
 };
 
 export type AppTab = 'perform' | 'chain' | 'io';
@@ -112,6 +118,9 @@ export function getRigEffectBypass(rig: RigPreset, id: EffectIdNum): boolean {
     case 10: return rig.spatialH9.bypassed;
     case 11: return rig.looper.bypassed;
     case 12: return rig.parametricEq.bypassed;
+    case 13: return rig.envFilter.bypassed;
+    case 14: return rig.bitcrusher.bypassed;
+    case 15: return rig.swell.bypassed;
   }
 }
 
@@ -130,6 +139,9 @@ function setRigEffectBypass(rig: RigPreset, id: EffectIdNum, val: boolean): void
     case 10: rig.spatialH9.bypassed = val; break;
     case 11: rig.looper.bypassed = val; break;
     case 12: rig.parametricEq.bypassed = val; break;
+    case 13: rig.envFilter.bypassed = val; break;
+    case 14: rig.bitcrusher.bypassed = val; break;
+    case 15: rig.swell.bypassed = val; break;
   }
 }
 
@@ -162,6 +174,11 @@ export function getMacroValue(rig: RigPreset, param: MacroTarget['param']): numb
     case 'h9Blend': return rig.spatialH9.blend;
     case 'looperMix': return rig.looper.mix;
     case 'looperDubFeedback': return rig.looper.dubFeedback;
+    case 'envFilterFreqHz': return rig.envFilter.freqHz;
+    case 'envFilterRes': return rig.envFilter.res;
+    case 'crushBits': return rig.bitcrusher.bits;
+    case 'crushRate': return rig.bitcrusher.rate;
+    case 'swellAttackMs': return rig.swell.attackMs;
   }
 }
 
@@ -194,6 +211,11 @@ function setMacroValueOnRig(rig: RigPreset, param: MacroTarget['param'], value: 
     case 'h9Blend': rig.spatialH9.blend = value; break;
     case 'looperMix': rig.looper.mix = value; break;
     case 'looperDubFeedback': rig.looper.dubFeedback = value; break;
+    case 'envFilterFreqHz': rig.envFilter.freqHz = value; break;
+    case 'envFilterRes': rig.envFilter.res = value; break;
+    case 'crushBits': rig.bitcrusher.bits = value; break;
+    case 'crushRate': rig.bitcrusher.rate = value; break;
+    case 'swellAttackMs': rig.swell.attackMs = value; break;
   }
 }
 
@@ -885,7 +907,7 @@ export class RigStore {
   autoMapXyToActiveEffect(): void {
     const active = this.activeEffectIds.get();
     // Prefer expressive time/mod/pitch/drive effects over static comp/EQ
-    const priority: EffectIdNum[] = [3, 10, 9, 8, 2, 1, 7, 6, 0, 11];
+    const priority: EffectIdNum[] = [3, 13, 14, 15, 10, 9, 8, 2, 1, 7, 6, 0, 11];
     const picked = priority.find((id) => active.includes(id));
     const pair = picked !== undefined ? EFFECT_AUTO_MACROS[picked] : undefined;
     if (!pair) {

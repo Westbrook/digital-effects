@@ -929,7 +929,10 @@ export class TdEffectPanel extends LitElement {
       }
 
       default:
-        return html`<td-schema-controls effectId=${this.effectId} layout=${this.layout}></td-schema-controls>`;
+        return html`
+          ${this.renderRecipes(EFFECT_RECIPES[this.effectId])}
+          <td-schema-controls effectId=${this.effectId} layout=${this.layout}></td-schema-controls>
+        `;
     }
   }
 
