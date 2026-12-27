@@ -1,6 +1,6 @@
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
 import { LitElement, css, html } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { customElement, state } from 'lit/decorators.js';
 import { formatMacroValue, macroOwnerEffectId } from '../audio/effect-recipes';
 import { MACRO_TARGETS, MacroTarget } from '../audio/presets';
 import { getMacroValue, getRigEffectBypass, rigStore } from '../state/rig-store';
@@ -77,8 +77,20 @@ export class TdXyPad extends LitElement {
         border-radius: 50%;
         background: var(--en-color-action, #f5a623);
         border: 2px solid #070a0f;
-        transform: translate(-50%, -50%);
+        transform: translate(-50%, -50%) scale(1);
+        transform-origin: center;
+        will-change: transform;
         pointer-events: none;
+        transition: transform
+          var(--en-dialog-exit-duration, var(--en-duration-overlay-exit, 150ms))
+          var(--en-dialog-exit-ease, var(--en-ease-exit, cubic-bezier(0.2, 0, 0, 1)));
+      }
+
+      .puck.is-active {
+        transform: translate(-50%, -50%) scale(2.2);
+        transition: transform
+          var(--en-dialog-enter-duration, var(--en-duration-overlay-enter, 250ms))
+          var(--en-dialog-enter-ease, var(--en-ease-enter, cubic-bezier(0.2, 0, 0, 1)));
       }
 
       .cross-tag {
@@ -179,6 +191,9 @@ export class TdXyPad extends LitElement {
     };
   });
 
+  @state()
+  private activePointerId: number | null = null;
+
   private sweepFromPointer(el: HTMLElement, clientX: number, clientY: number): void {
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -186,9 +201,11 @@ export class TdXyPad extends LitElement {
   }
 
   private onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.activePointerId !== null) return;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
+    this.activePointerId = e.pointerId;
     this.sweepFromPointer(el, e.clientX, e.clientY);
   };
 
@@ -196,6 +213,12 @@ export class TdXyPad extends LitElement {
     const el = e.currentTarget as HTMLElement;
     if (!el.hasPointerCapture(e.pointerId)) return;
     this.sweepFromPointer(el, e.clientX, e.clientY);
+  };
+
+  private onPointerEnd = (e: PointerEvent) => {
+    if (this.activePointerId === e.pointerId) {
+      this.activePointerId = null;
+    }
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -221,6 +244,7 @@ export class TdXyPad extends LitElement {
 
   override render() {
     const s = this.state.snapshot;
+    const active = this.activePointerId !== null;
     return html`
       <div
         class="pad"
@@ -229,6 +253,9 @@ export class TdXyPad extends LitElement {
         aria-label="Macro X/Y pad. Drag or press arrow keys to sweep, double-click to reset to preset."
         @pointerdown=${this.onPointerDown}
         @pointermove=${this.onPointerMove}
+        @pointerup=${this.onPointerEnd}
+        @pointercancel=${this.onPointerEnd}
+        @lostpointercapture=${this.onPointerEnd}
         @dblclick=${() => rigStore.resetXyToPreset()}
         @keydown=${this.onKeyDown}
       >
@@ -236,7 +263,10 @@ export class TdXyPad extends LitElement {
         <div class="axis-v"></div>
         <span class="cross-tag tag-y">Y</span>
         <span class="cross-tag tag-x">X</span>
-        <div class="puck" style=${`left:${(s.normX * 100).toFixed(2)}%;top:${((1 - s.normY) * 100).toFixed(2)}%;`}></div>
+        <div
+          class=${active ? 'puck is-active' : 'puck'}
+          style=${`left:${(s.normX * 100).toFixed(2)}%;top:${((1 - s.normY) * 100).toFixed(2)}%;`}
+        ></div>
       </div>
 
       <div class="readout-row">
