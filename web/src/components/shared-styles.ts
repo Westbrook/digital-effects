@@ -174,6 +174,7 @@ export const consoleStyles = css`
   en-tooltip {
     position: absolute;
     --en-overlay-background: #141d2b;
+    --en-overlay-border-color: var(--en-color-boundary, #31415a);
     --en-overlay-color: #edf2f7;
     --en-overlay-padding: 6px 9px;
     --en-overlay-radius: 5px;
@@ -181,7 +182,6 @@ export const consoleStyles = css`
 
   en-tooltip::part(surface) {
     max-inline-size: 245px;
-    border: 1px solid var(--en-color-boundary, #31415a);
     font-size: 0.72rem;
     line-height: 1.35;
   }
