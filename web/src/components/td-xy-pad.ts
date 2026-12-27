@@ -87,7 +87,7 @@ export class TdXyPad extends LitElement {
       }
 
       .puck.is-active {
-        transform: translate(-50%, -50%) scale(2.2);
+        transform: translate(-50%, -50%) scale(2.6);
         transition: transform
           var(--en-dialog-enter-duration, var(--en-duration-overlay-enter, 250ms))
           var(--en-dialog-enter-ease, var(--en-ease-enter, cubic-bezier(0.2, 0, 0, 1)));

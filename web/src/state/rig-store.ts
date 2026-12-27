@@ -219,6 +219,11 @@ function setMacroValueOnRig(rig: RigPreset, param: MacroTarget['param'], value: 
   }
 }
 
+export interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 /**
  * Application state store built on TC39 Signals (`signal-polyfill`).
  * All UI web components subscribe via En Reve's `SignalController`.
@@ -246,6 +251,13 @@ export class RigStore {
   readonly safetyAlertOpen = new Signal.State<boolean>(true);
   readonly paletteOpen = new Signal.State<boolean>(false);
   readonly toasts = new Signal.State<readonly ToastItem[]>([]);
+
+  // PWA update & install prompt state
+  readonly updateAvailable = new Signal.State<boolean>(false);
+  readonly updateDismissed = new Signal.State<boolean>(false);
+  readonly canInstallPwa = new Signal.State<boolean>(false);
+  private waitingWorker: ServiceWorker | null = null;
+  private installPromptEvent: BeforeInstallPromptEvent | null = null;
 
   // Master tempo & musical sync state
   readonly tempoBpm = new Signal.State<number>(120);
@@ -1039,6 +1051,43 @@ export class RigStore {
 
   looperAction(action: 'trigger' | 'stop' | 'clear' | 'undo' | 'stop-all' | 'clear-all', track = 0): void {
     this.engine.looperAction(action, track);
+  }
+
+  registerWaitingWorker(worker: ServiceWorker | null): void {
+    this.waitingWorker = worker;
+    if (worker) {
+      this.updateAvailable.set(true);
+      this.updateDismissed.set(false);
+    }
+  }
+
+  applyAppUpdate(): void {
+    if (this.waitingWorker) {
+      this.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  }
+
+  dismissAppUpdate(): void {
+    this.updateDismissed.set(true);
+  }
+
+  setInstallPromptEvent(event: BeforeInstallPromptEvent | null): void {
+    this.installPromptEvent = event;
+    this.canInstallPwa.set(event !== null);
+  }
+
+  async promptInstallPwa(): Promise<void> {
+    const ev = this.installPromptEvent;
+    if (!ev) return;
+    await ev.prompt();
+    const choice = await ev.userChoice;
+    this.installPromptEvent = null;
+    this.canInstallPwa.set(false);
+    if (choice.outcome === 'accepted') {
+      this.notify('Trombone DSP installed as app', 'success');
+    }
   }
 
   dispose(): void {

@@ -307,6 +307,9 @@ export class TdApp extends LitElement {
     abSlot: rigStore.abSlot.get(),
     dirty: rigStore.isRigDirty.get(),
     effectCount: rigStore.activeRig.chainOrder.length,
+    updateAvailable: rigStore.updateAvailable.get(),
+    updateDismissed: rigStore.updateDismissed.get(),
+    canInstallPwa: rigStore.canInstallPwa.get(),
   }));
 
   private readonly meterState = new SignalController(this, () => rigStore.meters.get());
@@ -661,6 +664,17 @@ export class TdApp extends LitElement {
           <en-badge size="small" variant=${s.ready ? 'success' : s.status.startsWith('Error:') ? 'danger' : 'neutral'} class="mono status-desktop">
             ${s.status}
           </en-badge>
+          ${s.canInstallPwa
+            ? html`
+                <en-button
+                  id="btn-install"
+                  size="small"
+                  variant="secondary"
+                  aria-label="Install Trombone DSP app"
+                  @click=${() => void rigStore.promptInstallPwa()}
+                >Install</en-button>
+              `
+            : nothing}
           <en-button
             id="btn-palette"
             size="small"
@@ -689,12 +703,51 @@ export class TdApp extends LitElement {
       <en-tooltip for="btn-mute" warmup-group="cmd-bar" arrow>
         <span slot="content">Emergency panic mute — silences all audio output immediately (M)</span>
       </en-tooltip>
+      ${s.canInstallPwa
+        ? html`
+            <en-tooltip for="btn-install" warmup-group="cmd-bar" arrow>
+              <span slot="content">Install Trombone DSP as a standalone app for offline stage use</span>
+            </en-tooltip>
+          `
+        : nothing}
       <en-tooltip for="btn-palette" warmup-group="cmd-bar" arrow>
         <span slot="content">Open Command Palette to search presets, effects, and actions (⌘K)</span>
       </en-tooltip>
       <en-tooltip for="btn-engine" warmup-group="cmd-bar" arrow>
         <span slot="content">${s.running ? 'Stop the WebAssembly DSP engine and release the microphone' : 'Start the WebAssembly DSP audio engine (requests microphone, or falls back to synth)'}</span>
       </en-tooltip>
+
+      ${s.updateAvailable && !s.updateDismissed
+        ? html`
+            <div class="alert-wrap">
+              <en-alert
+                variant="info"
+                dismissible
+                open
+                dismiss-label="Dismiss update notice"
+                @en-change=${(e: CustomEvent<{ proposed: boolean }>) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (!e.detail.proposed) rigStore.dismissAppUpdate();
+                }}
+              >
+                <div class="alert-row">
+                  <span class="alert-msg">
+                    A new version of <strong>Trombone DSP</strong> is available.
+                  </span>
+                  <en-button
+                    id="btn-app-update"
+                    size="small"
+                    variant="primary"
+                    @click=${() => rigStore.applyAppUpdate()}
+                  >Update &amp; Reload</en-button>
+                </div>
+              </en-alert>
+              <en-tooltip for="btn-app-update" arrow>
+                <span slot="content">Activate the downloaded update and reload the app</span>
+              </en-tooltip>
+            </div>
+          `
+        : nothing}
 
       ${s.alertOpen
         ? html`

@@ -1,6 +1,7 @@
-// Minimal offline-ready service worker for Trombone DSP.
-// Uses network-first for HTML/code/WASM so updates land immediately, with cache fallback offline.
-const CACHE_NAME = 'trombone-dsp-v2';
+// Offline-ready service worker for Trombone DSP with user-controlled updates.
+// Uses network-first for HTML/code/WASM with cache fallback offline, and waits for
+// explicit SKIP_WAITING before replacing an active session (so live audio never drops).
+const CACHE_NAME = 'trombone-dsp-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -17,8 +18,16 @@ const CORE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(CORE_ASSETS))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
