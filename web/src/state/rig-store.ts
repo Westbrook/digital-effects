@@ -239,6 +239,7 @@ export class RigStore {
   // UI navigation & rack state
   readonly activeTab = new Signal.State<AppTab>('perform');
   readonly showAllInRack = new Signal.State<boolean>(false);
+  readonly focusedEffectId = new Signal.State<EffectIdNum | null>(null);
   readonly minimizedEffects = new Signal.State<ReadonlySet<EffectIdNum>>(new Set());
   readonly selectedEffect = new Signal.State<EffectIdNum>(3);
   readonly peqSelectedBand = new Signal.State<number>(0);
@@ -313,11 +314,25 @@ export class RigStore {
     return this._activeRig.chainOrder.filter((id) => !getRigEffectBypass(this._activeRig, id));
   });
 
-  readonly rackEffectIds = new Signal.Computed<EffectIdNum[]>(() => {
+  readonly rackSourceIds = new Signal.Computed<EffectIdNum[]>(() => {
     this.rigRev.get();
-    const min = this.minimizedEffects.get();
     const showAll = this.showAllInRack.get();
-    const source = showAll ? this._activeRig.chainOrder : this.activeEffectIds.get();
+    return showAll ? this._activeRig.chainOrder : this.activeEffectIds.get();
+  });
+
+  readonly effectiveFocusId = new Signal.Computed<EffectIdNum | null>(() => {
+    const focused = this.focusedEffectId.get();
+    if (focused === null) return null;
+    return this.rackSourceIds.get().includes(focused) ? focused : null;
+  });
+
+  readonly rackEffectIds = new Signal.Computed<EffectIdNum[]>(() => {
+    const source = this.rackSourceIds.get();
+    const focused = this.effectiveFocusId.get();
+    if (focused !== null) {
+      return [focused];
+    }
+    const min = this.minimizedEffects.get();
     return source.filter((id) => !min.has(id));
   });
 
@@ -737,6 +752,7 @@ export class RigStore {
     this._activeRig = structuredClone(list[idx]);
     this._abAltRig = structuredClone(list[idx]);
     this.abSlot.set('A');
+    this.focusedEffectId.set(null);
     this.tempoSync.set({ delay: null, tape: null, mod: null, h9: null });
     this.engine.applyPreset(this._activeRig);
     this.bumpRig();
@@ -748,6 +764,7 @@ export class RigStore {
     if (!saved) return;
     this.recordHistory();
     this._activeRig = structuredClone(saved);
+    this.focusedEffectId.set(null);
     this.tempoSync.set({ delay: null, tape: null, mod: null, h9: null });
     this.engine.applyPreset(this._activeRig);
     this.bumpRig();
@@ -775,6 +792,10 @@ export class RigStore {
     this.pushRemoteState();
   }
 
+  focusEffect(id: EffectIdNum | null): void {
+    this.focusedEffectId.set(id);
+  }
+
   activateAndExpand(id: EffectIdNum): void {
     const min = new Set(this.minimizedEffects.get());
     min.delete(id);
@@ -785,6 +806,9 @@ export class RigStore {
   }
 
   toggleMinimize(id: EffectIdNum): void {
+    if (this.focusedEffectId.get() === id) {
+      this.focusedEffectId.set(null);
+    }
     const min = new Set(this.minimizedEffects.get());
     if (min.has(id)) min.delete(id);
     else min.add(id);

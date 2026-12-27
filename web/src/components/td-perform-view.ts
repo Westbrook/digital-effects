@@ -1,6 +1,7 @@
 import { SignalController } from '@en-reve/primitives/interactions/signal-controller.js';
-import { LitElement, css, html } from 'lit';
+import { LitElement, css, html, nothing } from 'lit';
 import { customElement } from 'lit/decorators.js';
+import { EffectIdNum } from '../audio/presets';
 import { EFFECT_NAMES, EFFECT_SHORT_NAMES, getRigEffectBypass, rigStore } from '../state/rig-store';
 import { consoleStyles } from './shared-styles';
 import './td-effect-panel';
@@ -191,6 +192,14 @@ export class TdPerformView extends LitElement {
         gap: 6px;
         flex-wrap: wrap;
         justify-content: flex-end;
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      @media (max-width: 520px) {
+        .bar-actions {
+          justify-content: flex-start;
+        }
       }
 
       /* Signal Dock: compact horizontal overview of all 13 effects */
@@ -205,6 +214,65 @@ export class TdPerformView extends LitElement {
 
       .dock-chip {
         min-height: 28px;
+      }
+
+      .rack-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      /* Mobile/tablet single-effect view filter — distinct from Signal Chain audio toggles */
+      .focus-bar {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        background: var(--en-color-canvas, #070a0f);
+        border-bottom: 1px solid var(--en-color-line, #1f2a3b);
+        min-width: 0;
+      }
+
+      @media (max-width: 1080px) {
+        .focus-bar {
+          display: flex;
+        }
+      }
+
+      .focus-label {
+        font-family: var(--font-mono);
+        font-size: 0.6rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--en-color-text-muted, #8b9bb4);
+        flex-shrink: 0;
+      }
+
+      .focus-scroll {
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        overflow-y: visible;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        /* Room for rounded corners and :focus-visible outline inside the scroll container */
+        padding: 4px 4px;
+        margin: -4px -4px;
+      }
+
+      .focus-scroll::-webkit-scrollbar {
+        display: none;
+      }
+
+      .focus-group {
+        width: max-content;
+        min-width: 0;
+      }
+
+      .focus-group::part(options) {
+        display: inline-flex;
+        flex-wrap: nowrap;
       }
 
       /* Hairline-ruled active effects grid — zero nested bordered boxes */
@@ -265,6 +333,8 @@ export class TdPerformView extends LitElement {
     rev: rigStore.rigRev.get(),
     showAll: rigStore.showAllInRack.get(),
     minimized: rigStore.minimizedEffects.get(),
+    sourceIds: rigStore.rackSourceIds.get(),
+    focusedId: rigStore.effectiveFocusId.get(),
     rackIds: rigStore.rackEffectIds.get(),
     activeIds: rigStore.activeEffectIds.get(),
     freeze: rigStore.freezeLocked.get(),
@@ -415,8 +485,54 @@ export class TdPerformView extends LitElement {
         <section class="band" aria-label="Active effects rack" style="flex:1;display:flex;flex-direction:column;">
           <div class="section-bar">
             <h2 class="section-title">Effects Rack</h2>
-            <span class="mono muted" style="font-size:0.68rem;">${s.rackIds.length} visible · dbl-click slider to reset</span>
+            <div class="rack-meta">
+              <span class="mono muted" style="font-size:0.68rem;">
+                ${s.focusedId !== null
+                  ? `Viewing ${EFFECT_SHORT_NAMES[s.focusedId]} (1 of ${s.sourceIds.length})`
+                  : `${s.rackIds.length} visible · dbl-click slider to reset`}
+              </span>
+              ${s.focusedId !== null
+                ? html`<en-button
+                    id="btn-clear-focus"
+                    size="small"
+                    variant="secondary"
+                    @click=${() => rigStore.focusEffect(null)}
+                  >All</en-button>`
+                : nothing}
+            </div>
           </div>
+          ${s.sourceIds.length > 1
+            ? html`
+                <div class="focus-bar" role="region" aria-label="Quick effect view filter">
+                  <span class="focus-label" aria-hidden="true">View</span>
+                  <div class="focus-scroll">
+                    <en-toggle-group
+                      class="focus-group"
+                      size="small"
+                      joined
+                      aria-label="Filter visible effect controls without changing audio"
+                      .items=${[
+                        { value: 'all', label: `All (${s.sourceIds.length})` },
+                        ...s.sourceIds.map((id) => ({
+                          value: String(id),
+                          label: EFFECT_SHORT_NAMES[id],
+                        })),
+                      ]}
+                      .value=${[s.focusedId === null ? 'all' : String(s.focusedId)]}
+                      @en-change=${(e: CustomEvent<{ proposed: readonly string[] }>) => {
+                        if (e.target !== e.currentTarget) return;
+                        const next = e.detail.proposed[0];
+                        if (!next || next === 'all') {
+                          rigStore.focusEffect(null);
+                        } else {
+                          rigStore.focusEffect(Number(next) as EffectIdNum);
+                        }
+                      }}
+                    ></en-toggle-group>
+                  </div>
+                </div>
+              `
+            : nothing}
           <div class="rack-grid">
             ${s.rackIds.length === 0
               ? html`<div class="rack-empty">
@@ -508,6 +624,11 @@ export class TdPerformView extends LitElement {
       <en-tooltip for="btn-show-all" arrow>
         <span slot="content">Toggle between showing only active effects or all ${total} modules in the rack</span>
       </en-tooltip>
+      ${s.focusedId !== null
+        ? html`<en-tooltip for="btn-clear-focus" arrow>
+            <span slot="content">Clear the single-effect view filter and show all active effect controls again</span>
+          </en-tooltip>`
+        : nothing}
       ${rig.chainOrder.map((id) => {
         const bypassed = getRigEffectBypass(rig, id);
         const isMin = s.minimized.has(id);
