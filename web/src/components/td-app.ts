@@ -41,6 +41,9 @@ export class TdApp extends LitElement {
 
       /* Single-row compact command bar */
       .command-bar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
         display: grid;
         grid-template-columns: auto minmax(200px, 1fr) auto auto;
         align-items: center;
@@ -388,12 +391,26 @@ export class TdApp extends LitElement {
     }
   };
 
+  private cmdBarObserver?: ResizeObserver;
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener('keydown', this.handleGlobalKeyDown);
   }
 
+  protected override firstUpdated(): void {
+    // Publish the sticky command bar's height so other sticky regions stack beneath it.
+    const bar = this.renderRoot.querySelector<HTMLElement>('#cmd-bar');
+    if (!bar) return;
+    this.cmdBarObserver = new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--cmd-bar-height', `${bar.offsetHeight}px`);
+    });
+    this.cmdBarObserver.observe(bar);
+  }
+
   override disconnectedCallback(): void {
+    this.cmdBarObserver?.disconnect();
+    document.documentElement.style.removeProperty('--cmd-bar-height');
     window.removeEventListener('keydown', this.handleGlobalKeyDown);
     rigStore.dispose();
     super.disconnectedCallback();

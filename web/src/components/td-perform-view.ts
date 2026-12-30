@@ -52,8 +52,8 @@ export class TdPerformView extends LitElement {
 
       .perf-sticky {
         position: sticky;
-        top: 0;
-        max-height: 100dvh;
+        top: var(--cmd-bar-height, 0px);
+        max-height: calc(100dvh - var(--cmd-bar-height, 0px));
         overflow-y: auto;
         overscroll-behavior: contain;
         display: flex;
