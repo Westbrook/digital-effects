@@ -501,7 +501,7 @@ export class TdEffectPanel extends LitElement {
               apply: (r, v) => { r.granular.chop = v; },
             },
             {
-              label: 'Delay Scatter (±)',
+              label: 'Extra Delay Spread (±)',
               wire: 'granularDelayScatter',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.delayScatter ?? 0,
@@ -510,7 +510,7 @@ export class TdEffectPanel extends LitElement {
               apply: (r, v) => { r.granular.delayScatter = v; },
             },
             {
-              label: 'Pitch Spread (±)',
+              label: 'Extra Pitch Spread (±)',
               wire: 'granularPitchSpread',
               min: 0, max: 1, step: 0.01,
               value: rig.granular.pitchSpread ?? 0,
