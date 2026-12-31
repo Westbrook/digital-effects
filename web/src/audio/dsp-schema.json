@@ -66,7 +66,10 @@
         { "name": "granularParam", "id": 4, "label": "Mode Param", "min": 0, "max": 1, "default": 0.5, "kind": "float", "step": 0.01, "unit": "%" },
         { "name": "granularChop", "id": 5, "label": "Chop / Auto-Freeze", "min": 0, "max": 1, "default": 0.35, "kind": "float", "step": 0.01, "unit": "%" },
         { "name": "granularFreeze", "id": 6, "label": "Freeze", "min": 0, "max": 1, "default": 0, "kind": "bool", "step": 1 },
-        { "name": "granularTrails", "id": 7, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 }
+        { "name": "granularTrails", "id": 7, "label": "Trails", "min": 0, "max": 1, "default": 1, "kind": "bool", "step": 1 },
+        { "name": "granularDelayScatter", "id": 8, "label": "Delay Scatter (±)", "min": 0, "max": 1, "default": 0, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularPitchSpread", "id": 9, "label": "Pitch Spread (±)", "min": 0, "max": 1, "default": 0, "kind": "float", "step": 0.01, "unit": "%" },
+        { "name": "granularTriggerJitter", "id": 10, "label": "Trigger Jitter", "min": 0, "max": 1, "default": 0, "kind": "float", "step": 0.01, "unit": "%" }
       ]
     },
     {

@@ -145,7 +145,7 @@ fn legacy_wire_names_are_preserved() {
         "pitchSemitones", "pitchBlend", "pitchToneHz", "ringFreqHz", "ringWaveform", "ringEnvMod", "ringBlend",
         "reverbDecay", "reverbDamping", "reverbPreDelayMs", "reverbModDepth", "reverbBlend", "reverbTrails",
         "granularMode", "granularBlend", "granularFeedback", "granularDelayPitch", "granularParam", "granularChop",
-        "granularFreeze", "granularTrails", "compSustain", "compAttackMs", "compLevelDb", "compBlend", "eqLowDb",
+        "granularFreeze", "granularTrails", "granularDelayScatter", "granularPitchSpread", "granularTriggerJitter", "compSustain", "compAttackMs", "compLevelDb", "compBlend", "eqLowDb",
         "eqMidDb", "eqHighDb", "eqVoicing", "driveMode", "driveAmount", "driveToneHz", "driveBlend", "modMode",
         "modRateHz", "modDepth", "modFeedback", "modBlend", "delayTimeMs", "delayFeedback", "delayToneHz",
         "delayBlend", "delayTrails", "tapeHeadMode", "tapeTimeMs", "tapeRepeats", "tapeWowFlutter", "tapeAge",

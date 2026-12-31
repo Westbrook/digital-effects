@@ -23,6 +23,9 @@ const P_PARAM: u8 = 4;
 const P_CHOP: u8 = 5;
 const P_FREEZE: u8 = 6;
 const P_TRAILS: u8 = 7;
+const P_DELAY_SCATTER: u8 = 8;
+const P_PITCH_SPREAD: u8 = 9;
+const P_TRIGGER_JITTER: u8 = 10;
 
 pub const PARAMS: &[ParamSpec] = &[
     ParamSpec::choice("granularMode", P_MODE, 7, 0).choices(
@@ -45,6 +48,9 @@ pub const PARAMS: &[ParamSpec] = &[
     ParamSpec::float("granularChop", P_CHOP, 0.0, 1.0, 0.35).ui("Chop / Auto-Freeze", "%", 0.01),
     ParamSpec::boolean("granularFreeze", P_FREEZE, false).label("Freeze"),
     ParamSpec::boolean("granularTrails", P_TRAILS, true).label("Trails"),
+    ParamSpec::float("granularDelayScatter", P_DELAY_SCATTER, 0.0, 1.0, 0.0).ui("Delay Scatter (±)", "%", 0.01),
+    ParamSpec::float("granularPitchSpread", P_PITCH_SPREAD, 0.0, 1.0, 0.0).ui("Pitch Spread (±)", "%", 0.01),
+    ParamSpec::float("granularTriggerJitter", P_TRIGGER_JITTER, 0.0, 1.0, 0.0).ui("Trigger Jitter", "%", 0.01),
 ];
 
 const MAX_GRAINS: usize = 8;
@@ -90,6 +96,9 @@ pub struct GranularDelay {
     delay_pitch: f32,
     param: f32,
     chop: f32,
+    delay_scatter: f32,
+    pitch_spread: f32,
+    trigger_jitter: f32,
     pub freeze: bool,
     pub trails: bool,
     bypass: BypassFader,
@@ -120,6 +129,9 @@ impl GranularDelay {
             delay_pitch: 0.35,
             param: 0.5,
             chop: 0.35,
+            delay_scatter: 0.0,
+            pitch_spread: 0.0,
+            trigger_jitter: 0.0,
             freeze: false,
             trails: true,
             bypass: BypassFader::new(sr, 8.0, size),
@@ -159,6 +171,18 @@ impl GranularDelay {
 
     pub fn set_trails(&mut self, trails: bool) {
         self.trails = trails;
+    }
+
+    pub fn set_delay_scatter(&mut self, val: f32) {
+        self.delay_scatter = val.clamp(0.0, 1.0);
+    }
+
+    pub fn set_pitch_spread(&mut self, val: f32) {
+        self.pitch_spread = val.clamp(0.0, 1.0);
+    }
+
+    pub fn set_trigger_jitter(&mut self, val: f32) {
+        self.trigger_jitter = val.clamp(0.0, 1.0);
     }
 
     #[inline(always)]
@@ -235,6 +259,17 @@ impl GranularDelay {
             }
         }
 
+        // Independent dispersion modifiers (0.0 leaves every existing mode unchanged).
+        if self.delay_scatter > 0.0 {
+            let spread = (self.rng.next_unit() * 2.0 - 1.0) * self.delay_scatter * base_delay;
+            delay += spread;
+        }
+        if self.pitch_spread > 0.0 {
+            let extra_semi = (self.rng.next_unit() * 2.0 - 1.0) * 12.0 * self.pitch_spread;
+            let sign = if rate < 0.0 { -1.0 } else { 1.0 };
+            rate = sign * (rate.abs() * fast_exp2(extra_semi / 12.0)).clamp(0.25, 4.0);
+        }
+
         // Geometry: distance behind the write head must stay within [MIN_DIST, max_dist] for the
         // grain's whole life. While recording the head advances 1/sample, frozen it does not.
         let closing = if frozen { rate } else { rate - 1.0 };
@@ -258,7 +293,12 @@ impl GranularDelay {
         let pos = (self.write_idx as f64 - dist as f64).rem_euclid(n as f64);
         self.grains[slot] = Grain { active: true, pos, rate, phase: 0.0, phase_inc: 1.0 / len, fade: 1.0, fading: false };
 
-        let interval = len * (1.0 - density * 0.72);
+        let jitter = if self.trigger_jitter > 0.0 {
+            1.0 + (self.rng.next_unit() * 2.0 - 1.0) * 0.75 * self.trigger_jitter
+        } else {
+            1.0
+        };
+        let interval = len * (1.0 - density * 0.72) * jitter;
         self.until_next_grain = interval.max(96.0 * k) as u32;
         // Equal-power-ish normalisation of the expected overlap (Hann at 50% overlap sums to 1).
         let overlap = 0.5 * len / interval.max(1.0);
@@ -416,6 +456,9 @@ impl Effect for GranularDelay {
             P_CHOP => self.set_chop(value),
             P_FREEZE => self.set_freeze(value >= 0.5),
             P_TRAILS => self.set_trails(value >= 0.5),
+            P_DELAY_SCATTER => self.set_delay_scatter(value),
+            P_PITCH_SPREAD => self.set_pitch_spread(value),
+            P_TRIGGER_JITTER => self.set_trigger_jitter(value),
             _ => {}
         }
     }

@@ -156,6 +156,9 @@ export function getMacroValue(rig: RigPreset, param: MacroTarget['param']): numb
     case 'granularDelayPitch': return rig.granular.delayPitch;
     case 'granularParam': return rig.granular.param;
     case 'granularChop': return rig.granular.chop;
+    case 'granularDelayScatter': return rig.granular.delayScatter ?? 0;
+    case 'granularPitchSpread': return rig.granular.pitchSpread ?? 0;
+    case 'granularTriggerJitter': return rig.granular.triggerJitter ?? 0;
     case 'granularFeedback': return rig.granular.feedback;
     case 'granularBlend': return rig.granular.blend;
     case 'driveAmount': return rig.driveSynth.drive;
@@ -193,6 +196,9 @@ function setMacroValueOnRig(rig: RigPreset, param: MacroTarget['param'], value: 
     case 'granularDelayPitch': rig.granular.delayPitch = value; break;
     case 'granularParam': rig.granular.param = value; break;
     case 'granularChop': rig.granular.chop = value; break;
+    case 'granularDelayScatter': rig.granular.delayScatter = value; break;
+    case 'granularPitchSpread': rig.granular.pitchSpread = value; break;
+    case 'granularTriggerJitter': rig.granular.triggerJitter = value; break;
     case 'granularFeedback': rig.granular.feedback = value; break;
     case 'granularBlend': rig.granular.blend = value; break;
     case 'driveAmount': rig.driveSynth.drive = value; break;

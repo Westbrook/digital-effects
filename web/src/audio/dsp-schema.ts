@@ -110,6 +110,9 @@ const RIG_ACCESSORS: Record<string, RigAccessor> = {
   granularChop: { get: (r) => r.granular.chop, set: (r, v) => { r.granular.chop = Number(v); } },
   granularFreeze: { get: (r) => r.granular.freeze, set: (r, v) => { r.granular.freeze = Boolean(v); } },
   granularTrails: { get: (r) => r.granular.trails, set: (r, v) => { r.granular.trails = Boolean(v); } },
+  granularDelayScatter: { get: (r) => r.granular.delayScatter ?? 0, set: (r, v) => { r.granular.delayScatter = Number(v); } },
+  granularPitchSpread: { get: (r) => r.granular.pitchSpread ?? 0, set: (r, v) => { r.granular.pitchSpread = Number(v); } },
+  granularTriggerJitter: { get: (r) => r.granular.triggerJitter ?? 0, set: (r, v) => { r.granular.triggerJitter = Number(v); } },
 
   // 4: Compressor
   compSustain: { get: (r) => r.compressor.sustain, set: (r, v) => { r.compressor.sustain = Number(v); } },

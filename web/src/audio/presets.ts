@@ -28,6 +28,9 @@ export interface MacroTarget {
     | 'granularDelayPitch'
     | 'granularParam'
     | 'granularChop'
+    | 'granularDelayScatter'
+    | 'granularPitchSpread'
+    | 'granularTriggerJitter'
     | 'granularFeedback'
     | 'granularBlend'
     | 'driveAmount'
@@ -60,6 +63,9 @@ export const MACRO_TARGETS: MacroTarget[] = [
   { param: 'granularDelayPitch', label: 'Granular Delay / Pitch', min: 0, max: 1 },
   { param: 'granularParam', label: 'Granular Mode Param', min: 0, max: 1 },
   { param: 'granularChop', label: 'Granular Chop / Auto-Freeze', min: 0, max: 1 },
+  { param: 'granularDelayScatter', label: 'Granular Delay Scatter (±)', min: 0, max: 1 },
+  { param: 'granularPitchSpread', label: 'Granular Pitch Spread (±)', min: 0, max: 1 },
+  { param: 'granularTriggerJitter', label: 'Granular Trigger Jitter', min: 0, max: 1 },
   { param: 'granularFeedback', label: 'Granular Feedback', min: 0, max: 0.92 },
   { param: 'granularBlend', label: 'Granular Blend', min: 0, max: 1 },
   { param: 'pitchSemitones', label: 'Pitch Semitones', min: -24, max: 12 },
@@ -137,6 +143,9 @@ export interface RigPreset {
     chop: number;
     freeze: boolean;
     trails: boolean;
+    delayScatter?: number;
+    pitchSpread?: number;
+    triggerJitter?: number;
   };
   reverb: {
     bypassed: boolean;

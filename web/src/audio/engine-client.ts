@@ -568,6 +568,9 @@ export class DspEngineClient {
     this.setParam('granularChop', preset.granular.chop);
     this.setParam('granularFreeze', preset.granular.freeze);
     this.setParam('granularTrails', preset.granular.trails);
+    this.setParam('granularDelayScatter', preset.granular.delayScatter ?? 0);
+    this.setParam('granularPitchSpread', preset.granular.pitchSpread ?? 0);
+    this.setParam('granularTriggerJitter', preset.granular.triggerJitter ?? 0);
 
     this.setEffectBypass(2, preset.reverb.bypassed);
     this.setParam('reverbDecay', preset.reverb.decay);
