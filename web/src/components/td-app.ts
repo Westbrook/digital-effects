@@ -42,7 +42,7 @@ export class TdApp extends LitElement {
       /* Single-row compact command bar */
       .command-bar {
         position: sticky;
-        top: 0;
+        inset-block-start: env(safe-area-inset-top, 0px);
         z-index: 40;
         display: grid;
         grid-template-columns: auto minmax(200px, 1fr) auto auto;

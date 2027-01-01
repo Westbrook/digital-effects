@@ -23,10 +23,11 @@ const BLACK_AFTER_WHITE: Record<number, { semi: number; name: string }> = {
   5: { semi: 10, name: 'A#' },
 };
 
-const OCTAVE_COUNT = 2;
-const WHITE_KEY_WIDTH = 30;
-const BLACK_KEY_WIDTH = 19;
-const KEYBOARD_WIDTH = WHITE_KEY_WIDTH * WHITE_SEMITONES.length * OCTAVE_COUNT; // 420px
+const MIN_OCTAVE_COUNT = 2;
+const MAX_OCTAVE_COUNT = 4;
+const MIN_WHITE_KEY_WIDTH = 30;
+const TARGET_WHITE_KEY_WIDTH = 38;
+const MAX_WHITE_KEY_WIDTH = 48;
 
 /** Home-row QWERTY mapping relative to baseOctave (one octave + C above). */
 const QWERTY_OFFSETS: Record<string, number> = {
@@ -45,11 +46,11 @@ const QWERTY_OFFSETS: Record<string, number> = {
   k: 12,
 };
 
-function buildKeys(baseOctave: number): PianoKeyDef[] {
+function buildKeys(baseOctave: number, octaveCount: number): PianoKeyDef[] {
   const keys: PianoKeyDef[] = [];
   let whiteIdx = 0;
 
-  for (let oct = 0; oct < OCTAVE_COUNT; oct++) {
+  for (let oct = 0; oct < octaveCount; oct++) {
     const octave = baseOctave + oct;
     const octaveStartMidi = (octave + 1) * 12;
 
@@ -100,6 +101,9 @@ export class TdPianoKeys extends LitElement {
         padding-top: 10px;
         border-top: 1px solid var(--en-color-line, #1f2a3b);
         min-width: 0;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
       }
 
       .keys-head {
@@ -168,8 +172,8 @@ export class TdPianoKeys extends LitElement {
 
       .keys-bed {
         position: relative;
-        width: ${KEYBOARD_WIDTH}px;
-        height: 86px;
+        width: var(--td-key-bed-width, 420px);
+        height: var(--td-key-bed-height, 86px);
         display: flex;
         user-select: none;
         -webkit-user-select: none;
@@ -182,6 +186,9 @@ export class TdPianoKeys extends LitElement {
         font-family: var(--font-mono);
         cursor: pointer;
         touch-action: pan-x;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
         transition: background-color 60ms ease, color 60ms ease;
       }
 
@@ -193,7 +200,7 @@ export class TdPianoKeys extends LitElement {
 
       .key-white {
         position: relative;
-        flex: 0 0 ${WHITE_KEY_WIDTH}px;
+        flex: 0 0 var(--td-white-key-width, 30px);
         height: 100%;
         display: flex;
         align-items: flex-end;
@@ -226,8 +233,8 @@ export class TdPianoKeys extends LitElement {
       .key-black {
         position: absolute;
         top: 0;
-        width: ${BLACK_KEY_WIDTH}px;
-        height: 52px;
+        width: var(--td-black-key-width, 19px);
+        height: 60%;
         background: #0b1119;
         color: #8b9bb4;
         border: 1px solid #263449;
@@ -300,12 +307,15 @@ export class TdPianoKeys extends LitElement {
   ];
 
   @state() private baseOctave = 3;
+  @state() private octaveCount = MIN_OCTAVE_COUNT;
+  @state() private whiteKeyWidth = MIN_WHITE_KEY_WIDTH;
   @state() private holdMode = false;
   @state() private pressedMidis: ReadonlySet<number> = new Set();
 
   private readonly pointerNotes = new Map<number, number>();
   private readonly qwertyNotes = new Map<string, number>();
   private readonly latchedMidis = new Set<number>();
+  private scrollObserver?: ResizeObserver;
 
   private readonly condState = new SignalController(this, () => ({
     outputGainDb: rigStore.conditioning.get().outputGainDb,
@@ -320,15 +330,60 @@ export class TdPianoKeys extends LitElement {
     if (document.hidden) this.releaseAll();
   };
 
+  private readonly handlePreventEvent = (e: Event): void => {
+    e.preventDefault();
+  };
+
+  private updateResponsiveLayout(width: number): void {
+    if (width <= 0) return;
+    const whitePerOct = WHITE_SEMITONES.length;
+    const nextOctaves = Math.max(
+      MIN_OCTAVE_COUNT,
+      Math.min(MAX_OCTAVE_COUNT, Math.floor(width / (whitePerOct * TARGET_WHITE_KEY_WIDTH)))
+    );
+    const totalWhites = nextOctaves * whitePerOct;
+    const fitWidth = width / totalWhites;
+    const nextWhiteKeyWidth =
+      fitWidth >= MIN_WHITE_KEY_WIDTH
+        ? Math.min(MAX_WHITE_KEY_WIDTH, fitWidth)
+        : MIN_WHITE_KEY_WIDTH;
+
+    if (nextOctaves !== this.octaveCount) {
+      this.octaveCount = nextOctaves;
+      const maxBase = Math.max(1, 8 - nextOctaves);
+      if (this.baseOctave > maxBase) {
+        this.baseOctave = maxBase;
+      }
+    }
+    if (Math.abs(nextWhiteKeyWidth - this.whiteKeyWidth) > 0.25) {
+      this.whiteKeyWidth = nextWhiteKeyWidth;
+    }
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener('blur', this.handleWindowBlur);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.addEventListener('contextmenu', this.handlePreventEvent);
+    this.addEventListener('selectstart', this.handlePreventEvent);
+  }
+
+  protected override firstUpdated(): void {
+    const scroll = this.renderRoot.querySelector<HTMLElement>('.keys-scroll');
+    if (!scroll) return;
+    this.scrollObserver = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? scroll.clientWidth;
+      this.updateResponsiveLayout(width);
+    });
+    this.scrollObserver.observe(scroll);
   }
 
   override disconnectedCallback(): void {
+    this.scrollObserver?.disconnect();
     window.removeEventListener('blur', this.handleWindowBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.removeEventListener('contextmenu', this.handlePreventEvent);
+    this.removeEventListener('selectstart', this.handlePreventEvent);
     this.releaseAll();
     super.disconnectedCallback();
   }
@@ -391,7 +446,8 @@ export class TdPianoKeys extends LitElement {
   }
 
   private shiftOctave(delta: -1 | 1): void {
-    const next = Math.max(1, Math.min(5, this.baseOctave + delta));
+    const maxBase = Math.max(1, 8 - this.octaveCount);
+    const next = Math.max(1, Math.min(maxBase, this.baseOctave + delta));
     if (next === this.baseOctave) return;
     this.releaseAll();
     this.baseOctave = next;
@@ -478,12 +534,18 @@ export class TdPianoKeys extends LitElement {
   }
 
   override render() {
-    const keys = buildKeys(this.baseOctave);
+    const keys = buildKeys(this.baseOctave, this.octaveCount);
     const whiteKeys = keys.filter((k) => !k.isBlack);
     const blackKeys = keys.filter((k) => k.isBlack);
     const { outputGainDb, panicMute } = this.condState.snapshot;
     const monitorMuted = outputGainDb <= -50 || panicMute;
-    const topOctave = this.baseOctave + OCTAVE_COUNT - 1;
+    const maxBase = Math.max(1, 8 - this.octaveCount);
+    const topOctave = this.baseOctave + this.octaveCount - 1;
+    const whiteW = this.whiteKeyWidth;
+    const blackW = Math.round(whiteW * 0.63);
+    const bedWidth = Math.round(whiteW * whiteKeys.length);
+    const bedHeight = Math.round(Math.min(104, 86 + Math.max(0, whiteW - MIN_WHITE_KEY_WIDTH) * 1.1));
+    const bedStyle = `--td-key-bed-width:${bedWidth}px;--td-key-bed-height:${bedHeight}px;--td-white-key-width:${whiteW.toFixed(2)}px;--td-black-key-width:${blackW}px;`;
 
     return html`
       <div class="keys-head">
@@ -518,7 +580,7 @@ export class TdPianoKeys extends LitElement {
               size="inherit"
               variant="secondary"
               aria-label="Octave up"
-              ?disabled=${this.baseOctave >= 5}
+              ?disabled=${this.baseOctave >= maxBase}
               @click=${() => this.shiftOctave(1)}
             >+</en-button>
           </en-button-group>
@@ -535,9 +597,10 @@ export class TdPianoKeys extends LitElement {
         <span slot="content">Shift keyboard range up one octave</span>
       </en-tooltip>
 
-      <div class="keys-scroll" aria-label="Scrollable two-octave keyboard">
+      <div class="keys-scroll" aria-label=${`Scrollable ${this.octaveCount}-octave keyboard`}>
         <div
           class="keys-bed"
+          style=${bedStyle}
           role="group"
           aria-label="Synth input keyboard"
           @keydown=${this.onBedKeyDown}
@@ -564,12 +627,12 @@ export class TdPianoKeys extends LitElement {
             `
           )}
           ${blackKeys.map((k) => {
-            const leftPx = (k.whiteIndex + 1) * WHITE_KEY_WIDTH - BLACK_KEY_WIDTH / 2;
+            const leftPx = (k.whiteIndex + 1) * whiteW - blackW / 2;
             return html`
               <button
                 type="button"
                 class="key key-black"
-                style=${`left:${leftPx}px`}
+                style=${`left:${leftPx.toFixed(2)}px`}
                 data-midi=${k.midi}
                 aria-label=${k.note}
                 aria-pressed=${this.pressedMidis.has(k.midi)}
